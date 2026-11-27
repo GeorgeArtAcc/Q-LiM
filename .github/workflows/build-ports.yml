@@ -17,15 +17,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Libraries
-        run: brew install pkg-config sdl2 sdl2_ttf portaudio libsndfile rtmidi dylibbundler
+        run: |
+          brew install pkg-config sdl2 sdl2_ttf portaudio libsndfile rtmidi dylibbundler
+          python3 -m pip install --break-system-packages --user numpy scipy || true
       - name: Build
         run: |
           mkdir -p logs
@@ -40,7 +42,7 @@ jobs:
         run: |
           cd tests && make -f Makefile.linux -k test CC=clang CXX=clang++ \
             LIBS="$(pkg-config --libs sndfile) -lpthread -lm -lc++" 2>&1 | tee ../logs/tests.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: qlim-macos-${{ matrix.arch }}
@@ -58,8 +60,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y git build-essential pkg-config libsdl2-dev libsdl2-ttf-dev portaudio19-dev \
-            libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev
-      - uses: actions/checkout@v4
+            libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev python3-numpy python3-scipy
+      - uses: actions/checkout@v5
       - name: Build + .deb
         run: |
           mkdir -p logs
@@ -70,7 +72,7 @@ jobs:
       - name: Unit tests (on a real ARM processor)
         continue-on-error: true
         run: cd tests && make -f Makefile.linux -k test 2>&1 | tee ../logs/tests.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: qlim-linux-arm64
@@ -82,7 +84,7 @@ jobs:
     name: Linux ARM 32-bit (Raspberry Pi)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm
@@ -94,7 +96,7 @@ jobs:
               portaudio19-dev libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev &&
             sh packaging/build-deb-native.sh 1 arm' 2>&1 | tee logs/build.txt
           ls build-deb/*.deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: qlim-linux-armhf
