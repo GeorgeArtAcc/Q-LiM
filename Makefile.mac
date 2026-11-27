@@ -70,6 +70,7 @@ $(OUT)/qlim-separate: src/sep/qlim_separate.c
 
 # ---- Q-LiM.app: the program, the file-window helper, the font, the icon, the libraries (dylibbundler) ----
 APP := $(OUT)/Q-LiM.app
+SDL3_LIB ?= $(shell d=$$(pkg-config --variable=libdir sdl3 2>/dev/null); [ -n "$$d" ] && echo $$d/libSDL3.0.dylib)
 app: all
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS/assets $(APP)/Contents/Resources $(APP)/Contents/Frameworks
@@ -85,6 +86,17 @@ app: all
 	iconutil -c icns $(OUT)/qlim.iconset -o $(APP)/Contents/Resources/qlim.icns
 	dylibbundler -od -b -cd -x $(APP)/Contents/MacOS/qlim -x $(APP)/Contents/MacOS/qlim-separate \
 	    -d $(APP)/Contents/Frameworks -p @executable_path/../Frameworks/
+	# Homebrew's "sdl2" is sdl2-compat: it loads SDL3 itself while the program starts (not seen by dylibbundler).
+	# Without SDL3 inside the .app it stops before main() with a message window -> put SDL3 next to it.
+	if [ -n "$(SDL3_LIB)" ] && [ -f "$(SDL3_LIB)" ]; then \
+	    cp -L "$(SDL3_LIB)" $(APP)/Contents/Frameworks/libSDL3.0.dylib && chmod u+w $(APP)/Contents/Frameworks/libSDL3.0.dylib && \
+	    install_name_tool -id @executable_path/../Frameworks/libSDL3.0.dylib $(APP)/Contents/Frameworks/libSDL3.0.dylib && \
+	    ln -sf libSDL3.0.dylib $(APP)/Contents/Frameworks/libSDL3.dylib && \
+	    ln -sf ../Frameworks/libSDL3.0.dylib $(APP)/Contents/MacOS/libSDL3.dylib && \
+	    ln -sf ../Frameworks/libSDL3.0.dylib $(APP)/Contents/MacOS/libSDL3.0.dylib && \
+	    echo "SDL3 added: $(SDL3_LIB)"; \
+	    otool -L $(APP)/Contents/Frameworks/libSDL3.0.dylib | grep -v -e libSDL3 -e /System/ -e /usr/lib/ -e ':$$' && echo "WARNING: SDL3 needs more libraries" || true; \
+	fi
 	codesign --force --deep --sign - $(APP)
 	@echo ">>> $(APP)"
 
