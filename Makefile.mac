@@ -12,7 +12,7 @@ CXX      := clang++
 ARCH     := $(shell uname -m)
 OUT      := build-mac
 VERSION  := $(shell sed -n 's/^\#define QLIM_VERSION *"\(.*\)"/\1/p' src/version.h)
-MINOS    ?= $(shell sw_vers -productMajorVersion 2>/dev/null || echo 11).0
+MINOS    ?= $(shell sw_vers -productVersion | cut -d. -f1).0
 
 PKGS     := sdl2 SDL2_ttf portaudio-2.0 sndfile rtmidi
 PKG_CF   := $(shell pkg-config --cflags $(PKGS))

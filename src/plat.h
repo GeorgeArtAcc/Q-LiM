@@ -37,6 +37,7 @@ static inline int qlim_pipe2(int fd[2], int flags)
 }
 #define QLIM_OPEN_CMD "open"
 #else
+extern ssize_t readlink(const char *restrict path, char *restrict buf, size_t len);   /* (also without _POSIX_C_SOURCE) */
 static inline ssize_t qlim_self_exe(char *buf, size_t n) { return readlink("/proc/self/exe", buf, n); }
 #define qlim_pipe2 pipe2
 #define QLIM_OPEN_CMD "xdg-open"

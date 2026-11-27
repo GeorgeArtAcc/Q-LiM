@@ -62,7 +62,9 @@ static int sf_format_for(const ExportOpts *o, int bits)
     case EXP_FLAC: return SF_FORMAT_FLAC | (bits == 16 ? SF_FORMAT_PCM_16 : SF_FORMAT_PCM_24);
     case EXP_OGG:  return SF_FORMAT_OGG | SF_FORMAT_VORBIS;
     case EXP_OPUS: return SF_FORMAT_OGG | SF_FORMAT_OPUS;
+#ifdef SF_FORMAT_MPEG
     case EXP_MP3:  return SF_FORMAT_MPEG | SF_FORMAT_MPEG_LAYER_III;
+#endif
     default:       return SF_FORMAT_WAV | sub;
     }
 }
@@ -142,10 +144,12 @@ static int writer_open_ch(Writer *w, const char *path, const ExportOpts *o, int 
         int row = o->format == EXP_OGG ? 0 : o->format == EXP_OPUS ? 1 : 2;
         int q = o->quality < 0 || o->quality > 2 ? 0 : o->quality;
         double lv = LEVEL[row][q];
+#ifdef SF_FORMAT_MPEG
         if (o->format == EXP_MP3) {
             int mode = q == EXP_Q_HIGH ? SF_BITRATE_MODE_CONSTANT : SF_BITRATE_MODE_VARIABLE;
             sf_command(w->sf, SFC_SET_BITRATE_MODE, &mode, sizeof mode);
         }
+#endif
         sf_command(w->sf, SFC_SET_COMPRESSION_LEVEL, &lv, sizeof lv);
     }
     if (title && *title) sf_set_string(w->sf, SF_STR_TITLE, title);

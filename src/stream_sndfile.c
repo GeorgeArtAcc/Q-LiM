@@ -285,8 +285,12 @@ int audio_sndfile_has_mp3(void)
     if (v < 0) {
         SF_INFO i;
         memset(&i, 0, sizeof i);
+#ifdef SF_FORMAT_MPEG                                   /* (libsndfile older than 1.1: no MP3 at all) */
         i.samplerate = 44100; i.channels = 2; i.format = SF_FORMAT_MPEG | SF_FORMAT_MPEG_LAYER_III;
         v = sf_format_check(&i) ? 1 : 0;
+#else
+        (void)i; v = 0;
+#endif
     }
     return v;
 }
