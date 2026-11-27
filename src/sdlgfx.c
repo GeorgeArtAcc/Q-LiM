@@ -1,6 +1,7 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #define _POSIX_C_SOURCE 200809L
 #include "sdlgfx.h"
+#include "plat.h"
 #include "icon_data.h"
 
 #include <SDL.h>
@@ -477,7 +478,7 @@ static bool ensure_font(void)
         snprintf(exe, sizeof exe, "%s/assets/DejaVuSans.ttf", qw_exe_dir());
         if (set_font_path(exe)) return true;
 #else
-        ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 64);
+        ssize_t n = qlim_self_exe(exe, sizeof exe - 64);
         if (n > 0) {
             exe[n] = 0;
             char *sl = strrchr(exe, '/');

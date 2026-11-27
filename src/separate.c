@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
 #include "separate.h"
+#include "plat.h"
 #include "export.h"
 #include "edit.h"
 #include <sndfile.h>
@@ -136,7 +137,7 @@ static void helper_path(char *out, size_t n)
     snprintf(out, n, "%s/" HELPER_EXE, qw_exe_dir());
 #else
     char exe[1024];
-    ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    ssize_t k = qlim_self_exe(exe, sizeof exe - 1);
     if (k <= 0) { out[0] = 0; return; }
     exe[k] = 0;
     char *sl = strrchr(exe, '/');

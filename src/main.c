@@ -1,6 +1,10 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #define _GNU_SOURCE
 #include <stdio.h>
+#include "plat.h"
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 #include <math.h>
 #include <limits.h>
 #include "version.h"
@@ -514,10 +518,16 @@ static int other_instance_pid(void)
     return qw_process_is_qlim(pid) ? pid : 0;
 #else
     if (pid <= 0 || pid == (int)getpid() || kill(pid, 0) != 0) return 0;
-    char exe[64], target[1024];                        /* is it really Q-LiM (process ids get reused) */
+    char target[1024];                                 /* is it really Q-LiM (process ids get reused) */
+#ifdef __APPLE__
+    int n = proc_pidpath(pid, target, sizeof target);  /* 2.3 macOS */
+    if (n <= 0) return 0;
+#else
+    char exe[64];
     snprintf(exe, sizeof exe, "/proc/%d/exe", pid);
     ssize_t n = readlink(exe, target, sizeof target - 1);
     if (n <= 0) return 0;
+#endif
     target[n] = 0;
     const char *b = strrchr(target, '/');
     b = b ? b + 1 : target;
@@ -714,6 +724,26 @@ int main(int argc, char **argv)
     /* a separate process for checking one plugin (started by the program itself) - before anything else */
 #ifdef _WIN32
     qw_init(&argc, &argv);                          /* UTF-8 arguments, HOME, the folder of qlim.exe */
+#endif
+#ifdef __APPLE__
+    {   /* 2.3 macOS: the program's own folder (Q-LiM.app/Contents/MacOS) first in PATH - the small "zenity" there
+         * answers Q-LiM's file windows with the Mac's own ones; the Finder starts apps with "/" as the folder */
+        char exe[1024];
+        ssize_t n = qlim_self_exe(exe, sizeof exe - 1);
+        if (n > 0) {
+            exe[n] = 0;
+            char *sl = strrchr(exe, '/');
+            if (sl) {
+                *sl = 0;
+                const char *op = getenv("PATH");
+                char np[4096];
+                snprintf(np, sizeof np, "%s:%s", exe, op && op[0] ? op : "/usr/bin:/bin:/usr/sbin:/sbin");
+                setenv("PATH", np, 1);
+            }
+        }
+        const char *h = getenv("HOME");
+        if (h && h[0]) { if (chdir(h) != 0) { /* stays where it is */ } }
+    }
 #endif
     if (argc >= 4 && strcmp(argv[1], "--plugin-scan") == 0) return plugins_scan_child_main(argc, argv);
     /* 2.0.0: one plugin in a separate process (started by Q-LiM itself, see plugbridge.c) */

@@ -17,6 +17,7 @@
  */
 #define _GNU_SOURCE
 #include "plughost.h"
+#include "plat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,9 +41,21 @@ typedef HANDLE BrFd;
 #include <poll.h>
 #include <spawn.h>
 #include <unistd.h>
-#include <linux/futex.h>
 #include <sys/mman.h>
+#ifdef __APPLE__
+/* 2.3 macOS: no futex / memfd / PDEATHSIG - __ulock (what libc++ itself uses), shm_open + shm_unlink, a watch thread */
+#include <stdint.h>
+extern int __ulock_wait(uint32_t op, void *addr, uint64_t value, uint32_t timeout_us);
+extern int __ulock_wake(uint32_t op, void *addr, uint64_t wake_value);
+#define QL_UL_COMPARE_AND_WAIT_SHARED 3
+#define QL_ULF_WAKE_ALL 0x00000100
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0
+#endif
+#else
+#include <linux/futex.h>
 #include <sys/prctl.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -82,7 +95,31 @@ static size_t shm_size(int maxb) { return sizeof(BrShm) + (size_t)(2 * BR_SHMCH)
 static float *shm_in(BrShm *s, int c)  { return s->audio + (size_t)c * (size_t)s->maxb; }
 static float *shm_out(BrShm *s, int c) { return s->audio + (size_t)(BR_SHMCH + c) * (size_t)s->maxb; }
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+static void fx_wake(atomic_int *a) { __ulock_wake(QL_UL_COMPARE_AND_WAIT_SHARED | QL_ULF_WAKE_ALL, (void *)a, 0); }
+static void fx_wait(atomic_int *a, int val, long ns)
+{
+    long us = ns / 1000; if (us < 1) us = 1;
+    __ulock_wait(QL_UL_COMPARE_AND_WAIT_SHARED, (void *)a, (uint64_t)(uint32_t)val, (uint32_t)us);
+}
+/* memfd_create: a named shared memory, removed from the name space at once (only the descriptor stays) */
+static int qlim_memfd(void)
+{
+    char nm[32];
+    static atomic_int ctr;
+    snprintf(nm, sizeof nm, "/qlim%d.%d", (int)getpid(), atomic_fetch_add(&ctr, 1));
+    int fd = shm_open(nm, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0) shm_unlink(nm);
+    return fd;
+}
+/* PR_SET_PDEATHSIG: a small thread that ends the separate process when Q-LiM is gone */
+static void *parent_watch(void *u)
+{
+    pid_t pp = (pid_t)(intptr_t)u;
+    for (;;) { if (getppid() != pp) _exit(0); usleep(200000); }
+    return NULL;
+}
+#elif !defined(_WIN32)
 static void fx_wake(atomic_int *a) { syscall(SYS_futex, (int *)a, FUTEX_WAKE, INT_MAX, NULL, NULL, 0); }
 static void fx_wait(atomic_int *a, int val, long ns)
 {
@@ -656,13 +693,19 @@ static int br_start(Br *b, char *err, int esz)
 #else
     b->pid = -1;
     if (!g_self[0]) {
-        ssize_t k = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
+        ssize_t k = qlim_self_exe(g_self, sizeof g_self - 1);
         if (k <= 0) { snprintf(err, (size_t)esz, "cannot find the Q-LiM program file"); return -1; }
         g_self[k] = 0;
     }
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) { snprintf(err, (size_t)esz, "socketpair failed"); return -1; }
+#ifdef __APPLE__
+    fcntl(sv[0], F_SETFD, FD_CLOEXEC); fcntl(sv[1], F_SETFD, FD_CLOEXEC);
+    int mfd = qlim_memfd();
+    if (mfd >= 0) fcntl(mfd, F_SETFD, FD_CLOEXEC);
+#else
     int mfd = (int)syscall(SYS_memfd_create, "qlim-plugin", 1u /* MFD_CLOEXEC */);
+#endif
     if (mfd < 0 || ftruncate(mfd, (off_t)b->shsz) != 0) {
         snprintf(err, (size_t)esz, "cannot create shared memory");
         if (mfd >= 0) close(mfd);
@@ -1068,7 +1111,11 @@ int qplug_host_child_main(int argc, char **argv)
 #else
     c_sock = atoi(argv[2]);
     int mfd = atoi(argv[3]);
+#ifdef __APPLE__
+    { pthread_t wt; pthread_create(&wt, NULL, parent_watch, (void *)(intptr_t)getppid()); pthread_detach(wt); }
+#else
     prctl(PR_SET_PDEATHSIG, SIGKILL);                       /* Q-LiM gone -> this one goes too */
+#endif
     signal(SIGPIPE, SIG_IGN);
     struct stat st;
     if (fstat(mfd, &st) != 0) return 3;

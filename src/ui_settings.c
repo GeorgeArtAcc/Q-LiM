@@ -1,6 +1,7 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* 2.1: the settings windows of the Edit menu (Audio, Appearance, About, Performance, Loudness, Plugins, MIDI) - moved out of ui.c. */
 #include "ui.h"
+#include "plat.h"
 #include "perf.h"
 #include "version.h"
 #include "plugins.h"
@@ -695,7 +696,7 @@ static void open_url(const char *url)
     if (p == 0) {
         setsid();
         if (fork() == 0) {
-            execlp("xdg-open", "xdg-open", url, (char *)NULL);
+            execlp(QLIM_OPEN_CMD, QLIM_OPEN_CMD, url, (char *)NULL);
             _exit(127);
         }
         _exit(0);

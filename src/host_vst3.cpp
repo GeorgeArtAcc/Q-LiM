@@ -289,8 +289,19 @@ static bool find_so(const char *bundle, char *out, size_t sz)
 #ifdef _WIN32
     snprintf(dir, sizeof dir, "%s/Contents/x86_64-win", bundle);
     const char *ext = ".vst3";
+#elif defined(__APPLE__)
+    snprintf(dir, sizeof dir, "%s/Contents/MacOS", bundle);    /* 2.3 macOS: the binary has no extension */
+    const char *ext = "";
+#else
+#if defined(__aarch64__)
+    snprintf(dir, sizeof dir, "%s/Contents/aarch64-linux", bundle);   /* 2.3: Linux on ARM */
+#elif defined(__arm__)
+    snprintf(dir, sizeof dir, "%s/Contents/armv7l-linux", bundle);
+#elif defined(__i386__)
+    snprintf(dir, sizeof dir, "%s/Contents/i386-linux", bundle);
 #else
     snprintf(dir, sizeof dir, "%s/Contents/x86_64-linux", bundle);
+#endif
     const char *ext = ".so";
 #endif
     size_t el = strlen(ext);
@@ -308,7 +319,7 @@ static bool find_so(const char *bundle, char *out, size_t sz)
     bool ok = false;
     while ((de = readdir(dd))) {
         size_t n = strlen(de->d_name);
-        if (n > el && !strcasecmp(de->d_name + n - el, ext)) { snprintf(out, sz, "%.1150s/%.240s", dir, de->d_name); ok = true; break; }
+        if (de->d_name[0] != '.' && n > el && !strcasecmp(de->d_name + n - el, ext)) { snprintf(out, sz, "%.1150s/%.240s", dir, de->d_name); ok = true; break; }
     }
     closedir(dd);
     return ok;

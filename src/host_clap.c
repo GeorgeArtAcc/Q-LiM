@@ -3,6 +3,7 @@
  * Step 35: window (gui, x11), timers and descriptors for the window, state, on_main_thread. */
 #define _GNU_SOURCE
 #include "plughost.h"
+#include <sys/stat.h>
 #include "version.h"
 #include <clap/clap.h>
 #include <dlfcn.h>
@@ -198,7 +199,22 @@ static void mod_put(void *lib, const clap_plugin_entry_t *e)
 
 static const clap_plugin_entry_t *cl_entry_raw(const char *path, void **lib, char *err, int esz)
 {
+#ifdef __APPLE__
+    /* 2.3 macOS: a .clap is a bundle (a folder): the binary is Contents/MacOS/<name> */
+    char bin[1400];
+    {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            const char *b = strrchr(path, '/'); b = b ? b + 1 : path;
+            char nm[512]; snprintf(nm, sizeof nm, "%s", b);
+            char *d = strstr(nm, ".clap"); if (d) *d = 0;
+            snprintf(bin, sizeof bin, "%.800s/Contents/MacOS/%.500s", path, nm);
+            *lib = dlopen(bin, RTLD_NOW | RTLD_LOCAL);
+        } else *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    }
+#else
     *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#endif
     if (!*lib) { snprintf(err, (size_t)esz, "cannot load: %s", dlerror()); return NULL; }
     const clap_plugin_entry_t *e = dlsym(*lib, "clap_entry");
     if (!e) { snprintf(err, (size_t)esz, "not a CLAP plugin"); dlclose(*lib); return NULL; }

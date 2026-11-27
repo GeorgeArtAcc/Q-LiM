@@ -1,0 +1,39 @@
+#!/bin/sh
+# Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
+# 2.3 macOS: Q-LiM asks for files and folders with "zenity" (Linux). Inside Q-LiM.app this small script answers
+# instead, with the Mac's own windows (osascript): --file-selection [--save] [--directory], --entry.
+# It prints the chosen path / text and exits with 0, or exits with 1 when the window was cancelled.
+mode=open; title="Q-LiM"; fname=""; text=""; etext=""; kind=file
+for a in "$@"; do
+  case "$a" in
+    --file-selection) kind=file ;;
+    --entry) kind=entry ;;
+    --save) mode=save ;;
+    --directory) mode=dir ;;
+    --title=*) title="${a#--title=}" ;;
+    --filename=*) fname="${a#--filename=}" ;;
+    --text=*) text="${a#--text=}" ;;
+    --entry-text=*) etext="${a#--entry-text=}" ;;
+  esac
+done
+q() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+T=$(q "$title")
+if [ "$kind" = entry ]; then
+  out=$(osascript -e "text returned of (display dialog \"$(q "$text")\" default answer \"$(q "$etext")\" with title \"$T\")" 2>/dev/null) || exit 1
+  printf '%s\n' "$out"; exit 0
+fi
+dir=""; base=""
+case "$fname" in
+  */) dir="${fname%/}" ;;
+  "") ;;
+  *) dir=$(dirname "$fname"); base=$(basename "$fname") ;;
+esac
+loc=""
+[ -n "$dir" ] && [ -d "$dir" ] && loc=" default location (POSIX file \"$(q "$dir")\")"
+case "$mode" in
+  save) out=$(osascript -e "POSIX path of (choose file name with prompt \"$T\"$loc default name \"$(q "$base")\")" 2>/dev/null) || exit 1 ;;
+  dir)  out=$(osascript -e "POSIX path of (choose folder with prompt \"$T\"$loc)" 2>/dev/null) || exit 1
+        out="${out%/}" ;;
+  *)    out=$(osascript -e "POSIX path of (choose file with prompt \"$T\"$loc)" 2>/dev/null) || exit 1 ;;
+esac
+printf '%s\n' "$out"

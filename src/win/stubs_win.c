@@ -16,7 +16,7 @@ int  pwb_open(const char *target, int rate, int quantum, int channels, PwbRender
               int *out_channels, char *err, int err_size)
 {
     (void)target; (void)rate; (void)quantum; (void)channels; (void)fn; (void)user; (void)out_channels;
-    if (err && err_size > 0) snprintf(err, (size_t)err_size, "PipeWire does not exist on Windows");
+    if (err && err_size > 0) snprintf(err, (size_t)err_size, "PipeWire exists only on Linux");
     return -1;
 }
 void pwb_close(void) {}
@@ -27,7 +27,7 @@ int  pwb_graph_open(const char *target, int rate, int quantum, int nch, const ch
                     PwbChannelsFn chfn, PwbMasterFn mfn, void *user, int *out_hw_ports, char *err, int err_size)
 {
     (void)target; (void)rate; (void)quantum; (void)nch; (void)names; (void)chfn; (void)mfn; (void)user; (void)out_hw_ports;
-    if (err && err_size > 0) snprintf(err, (size_t)err_size, "PipeWire does not exist on Windows");
+    if (err && err_size > 0) snprintf(err, (size_t)err_size, "PipeWire exists only on Linux");
     return -1;
 }
 bool pwb_graph_is_open(void) { return false; }
@@ -54,7 +54,7 @@ bool pwb_sink_present(const char *target) { (void)target; return false; }
 int lv2_open(const char *id, double rate, int maxb, QInst *out, char *err, int esz)
 {
     (void)id; (void)rate; (void)maxb; (void)out;
-    if (err && esz > 0) snprintf(err, (size_t)esz, "LV2 plugins are not supported on Windows");
+    if (err && esz > 0) snprintf(err, (size_t)esz, "LV2 plugins are supported only on Linux");
     return -1;
 }
 int lv2_scan(const char *path) { (void)path; return 1; }

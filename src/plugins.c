@@ -2,6 +2,7 @@
 /* Finding and checking the installed plugins - see plugins.h */
 #define _GNU_SOURCE
 #include "plugins.h"
+#include "plat.h"
 #include "plughost.h"
 #include "safefile.h"
 #include "version.h"
@@ -47,10 +48,19 @@ static const char *const k_defaults[PF_COUNT][8] = {
 };
 #else
 static const char *const k_defaults[PF_COUNT][8] = {
+#ifdef __APPLE__
+    /* 2.3 macOS: the standard plugin folders (VST2 and LV2: not on macOS) */
+    { "~/Library/Audio/Plug-Ins/VST3", "/Library/Audio/Plug-Ins/VST3", NULL },
+    { NULL },
+    { NULL },
+    { "~/Library/Audio/Plug-Ins/CLAP", "/Library/Audio/Plug-Ins/CLAP", NULL },
+#else
     { "~/.vst3", "/usr/lib/vst3", "/usr/local/lib/vst3", NULL },
     { "~/.vst", "~/.lxvst", "/usr/lib/vst", "/usr/local/lib/vst", "/usr/lib/lxvst", "/usr/local/lib/lxvst", NULL },
-    { "~/.lv2", "/usr/lib/lv2", "/usr/local/lib/lv2", "/usr/lib/x86_64-linux-gnu/lv2", NULL },
+    { "~/.lv2", "/usr/lib/lv2", "/usr/local/lib/lv2", "/usr/lib/x86_64-linux-gnu/lv2", "/usr/lib/aarch64-linux-gnu/lv2",
+      "/usr/lib/arm-linux-gnueabihf/lv2", NULL },
     { "~/.clap", "/usr/lib/clap", "/usr/local/lib/clap", NULL },
+#endif
 };
 #endif
 static const char *const k_env[PF_COUNT] = { "VST3_PATH", "VST_PATH", "LV2_PATH", "CLAP_PATH" };
@@ -479,14 +489,14 @@ static char *run_child(const char *code, const char *path, int skip, int *status
     *timed_out = false;
     *status = 0;
     int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) return NULL;
+    if (qlim_pipe2(pfd, O_CLOEXEC) != 0) return NULL;
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
     posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     char exe[PATH_MAX];
-    ssize_t el = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    ssize_t el = qlim_self_exe(exe, sizeof exe - 1);
     if (el <= 0) { close(pfd[0]); close(pfd[1]); posix_spawn_file_actions_destroy(&fa); return NULL; }
     exe[el] = 0;
     char sk[16];
