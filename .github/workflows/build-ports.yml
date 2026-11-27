@@ -22,6 +22,7 @@ jobs:
           - os: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Libraries
@@ -36,9 +37,29 @@ jobs:
       - name: Q-LiM.app and .dmg
         run: make -f Makefile.mac dmg 2>&1 | tee logs/app.txt
       - name: Starts?
-        run: (./build-mac/Q-LiM.app/Contents/MacOS/qlim --version 2>&1 || true) | tee logs/version.txt
+        timeout-minutes: 5
+        run: |
+          # never hangs: each try gets 20 s; if it is still running, "sample" writes where it is stuck
+          try() {
+            echo "== $1" >> logs/version.txt
+            "$1" --version > logs/v.out 2>&1 < /dev/null & p=$!
+            for i in $(seq 20); do kill -0 $p 2>/dev/null || break; sleep 1; done
+            if kill -0 $p 2>/dev/null; then
+              echo "STILL RUNNING after 20 s - where it waits:" >> logs/version.txt
+              sample $p 3 -file logs/stuck-$(basename "$(dirname "$1")").txt > /dev/null 2>&1
+              kill -9 $p
+            fi
+            wait $p; echo "exit code $?" >> logs/version.txt; cat logs/v.out >> logs/version.txt
+          }
+          try ./build-mac/qlim
+          try ./build-mac/Q-LiM.app/Contents/MacOS/qlim
+          otool -L build-mac/Q-LiM.app/Contents/MacOS/qlim >> logs/version.txt 2>&1
+          codesign -dv --verbose=2 build-mac/Q-LiM.app >> logs/version.txt 2>&1 || true
+          codesign --verify --deep --strict build-mac/Q-LiM.app >> logs/version.txt 2>&1 || echo "SIGNATURE NOT OK" >> logs/version.txt
+          cat logs/version.txt
       - name: Unit tests
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           cd tests && make -f Makefile.linux -k test CC=clang CXX=clang++ \
             LIBS="$(pkg-config --libs sndfile) -lpthread -lm -lc++" 2>&1 | tee ../logs/tests.txt
