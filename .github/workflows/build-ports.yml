@@ -1,0 +1,102 @@
+# Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
+# Test builds for the systems that need their own machines: macOS (Apple Silicon + Intel) and Linux on ARM
+# (64-bit and 32-bit). It runs ONLY by hand: Actions -> "Build ports" -> Run workflow. The results (and the full
+# logs, also when something fails) are at the bottom of the run's page under "Artifacts" - nothing is published.
+name: Build ports
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: brew install pkg-config sdl2 sdl2_ttf portaudio libsndfile rtmidi dylibbundler
+      - name: Build
+        run: |
+          mkdir -p logs
+          make -f Makefile.mac -k -j3 all 2>&1 | tee logs/build.txt
+          test -x build-mac/qlim
+      - name: Q-LiM.app and .dmg
+        run: make -f Makefile.mac dmg 2>&1 | tee logs/app.txt
+      - name: Starts?
+        run: (./build-mac/Q-LiM.app/Contents/MacOS/qlim --version 2>&1 || true) | tee logs/version.txt
+      - name: Unit tests
+        continue-on-error: true
+        run: |
+          cd tests && make -f Makefile.linux -k test CC=clang CXX=clang++ \
+            LIBS="$(pkg-config --libs sndfile) -lpthread -lm -lc++" 2>&1 | tee ../logs/tests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qlim-macos-${{ matrix.arch }}
+          path: |
+            build-mac/*.dmg
+            logs/
+          if-no-files-found: warn
+
+  linux-arm64:
+    name: Linux ARM 64-bit
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev portaudio19-dev \
+            libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev
+      - name: Build + .deb
+        run: |
+          mkdir -p logs
+          sh packaging/build-deb-native.sh 1 arm 2>&1 | tee logs/build.txt
+          ls build-deb/*.deb
+      - name: Starts?
+        run: (./qlim --version 2>&1 || true) | tee logs/version.txt
+      - name: Unit tests (on a real ARM processor)
+        continue-on-error: true
+        run: cd tests && make -f Makefile.linux -k test 2>&1 | tee ../logs/tests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qlim-linux-arm64
+          path: |
+            build-deb/*.deb
+            logs/
+
+  linux-armhf:
+    name: Linux ARM 32-bit (Raspberry Pi)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - name: Build + .deb (Debian 12, armhf, emulated - slow)
+        run: |
+          mkdir -p logs
+          docker run --rm --platform linux/arm/v7 -v "$PWD":/src -w /src debian:bookworm sh -c '
+            apt-get update && apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev \
+              portaudio19-dev libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev &&
+            sh packaging/build-deb-native.sh 1 arm' 2>&1 | tee logs/build.txt
+          ls build-deb/*.deb
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qlim-linux-armhf
+          path: |
+            build-deb/*.deb
+            logs/
