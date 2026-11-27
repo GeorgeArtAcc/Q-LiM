@@ -55,6 +55,10 @@ int  midi_port_uses(int index);                  // MIDI_USE_* of an open input 
 void midi_set_port_uses(int index, int uses);    // saved at once
 
 int  midi_open_count(void);
+const char *midi_open_base(int k);               // 2.1: the device name of open input k (without the system's numbers)
+// 2.1: a small number (1..) for a device name, the same as long as the program runs (0 = none). The notes of that
+// device carry it, so a channel can listen to one device only (Routing > Inputs).
+int  midi_tag_of(const char *name);
 
 // Inputs remembered in midi.conf that are not plugged in now (shown in the dialog; they connect by themselves).
 int         midi_missing_count(void);

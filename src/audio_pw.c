@@ -193,6 +193,8 @@ static struct {
     char                   core_err[128];
     SinkSlot               sinks[PWB_MAX_SINKS];
     char                   default_sink[256];
+    char                   default_source[256];   /* 2.2: metadata default.audio.source (the system's input) */
+    struct { bool used; uint32_t id; char name[256]; } srcs[PWB_MAX_SINKS];   /* 2.2: the inputs (Audio/Source) */
 } C;
 
 static bool g_connected = false;
@@ -284,9 +286,11 @@ static int meta_property(void *data, uint32_t subject, const char *key, const ch
 {
     (void)data; (void)type;
     if (subject != PW_ID_CORE) return 0;
-    if (key == NULL) { C.default_sink[0] = 0; return 0; }          /* everything deleted */
-    if (strcmp(key, "default.audio.sink") != 0) return 0;
-    C.default_sink[0] = 0;
+    if (key == NULL) { C.default_sink[0] = 0; C.default_source[0] = 0; return 0; }   /* everything deleted */
+    char *dst = strcmp(key, "default.audio.sink") == 0 ? C.default_sink
+              : strcmp(key, "default.audio.source") == 0 ? C.default_source : NULL;   /* 2.2: + the input */
+    if (!dst) return 0;
+    dst[0] = 0;
     if (!value) return 0;
     struct spa_json it[2];
     char k[64];
@@ -294,7 +298,7 @@ static int meta_property(void *data, uint32_t subject, const char *key, const ch
     if (spa_json_enter_object(&it[0], &it[1]) <= 0) return 0;
     while (spa_json_get_string(&it[1], k, sizeof k) > 0) {
         if (strcmp(k, "name") == 0) {
-            spa_json_get_string(&it[1], C.default_sink, sizeof C.default_sink);
+            spa_json_get_string(&it[1], dst, 256);
             break;
         }
         const char *v; if (spa_json_next(&it[1], &v) <= 0) break;   /* skip the value */
@@ -412,6 +416,15 @@ static void reg_global(void *data, uint32_t id, uint32_t perm, const char *type,
     }
     if (strcmp(type, PW_TYPE_INTERFACE_Node) != 0) return;
     const char *mc = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+    if (mc && (strncmp(mc, "Audio/Source", 12) == 0 || strcmp(mc, "Audio/Duplex") == 0)) {   /* 2.2: an input (graph mode) */
+        const char *sn = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+        for (int i = 0; i < PWB_MAX_SINKS && sn && *sn; ++i)
+            if (!C.srcs[i].used) {
+                C.srcs[i].used = true; C.srcs[i].id = id;
+                snprintf(C.srcs[i].name, sizeof C.srcs[i].name, "%s", sn);
+                break;
+            }
+    }
     if (!mc || (strcmp(mc, "Audio/Sink") != 0 && strcmp(mc, "Audio/Duplex") != 0)) return;
     const char *nm = spa_dict_lookup(props, PW_KEY_NODE_NAME);
     if (!nm || !*nm) return;
@@ -450,6 +463,7 @@ static void reg_global_remove(void *data, uint32_t id)
         sl->proxy = NULL;
         sl->used = false;
     }
+    for (int i = 0; i < PWB_MAX_SINKS; ++i) if (C.srcs[i].used && C.srcs[i].id == id) C.srcs[i].used = false;   /* 2.2 */
     if (id == g_target_id) atomic_store(&g_target_gone, true);
     reg_port_link_remove(id);
 }
@@ -680,6 +694,8 @@ static SinkSlot *find_sink_locked(const char *name)
  * A second stream from the system's default input (2 channels). It runs only while a channel is armed
  * (pwb_input_enable). Its process callback puts the audio into a ring; the output side takes the same number of
  * frames per cycle (pwb_input_take), so the input arrives with one cycle of delay. */
+static int capture_ports(void);                         /* 2.2 (graph mode, below) */
+static bool graph_active(void);
 #define IN_RING 32768u                                   /* frames (power of 2) */
 static struct { struct pw_stream *stream; struct spa_hook hook; atomic_bool want, open; } I;
 static float       g_iring[IN_RING * 2];
@@ -719,7 +735,7 @@ static void in_open_locked(int rate)
     if (I.stream || !C.core) return;
     struct pw_properties *props = P.properties_new(
         PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Production",
-        PW_KEY_APP_NAME, "Q-LiM", PW_KEY_NODE_NAME, "Q-LiM input", PW_KEY_NODE_DESCRIPTION, "Q-LiM input", NULL);
+        PW_KEY_APP_NAME, "Q-LiM", PW_KEY_APP_ICON_NAME, "qlim", PW_KEY_NODE_NAME, "Q-LiM input", PW_KEY_NODE_DESCRIPTION, "Q-LiM input", NULL);
     P.properties_setf(props, PW_KEY_NODE_RATE, "1/%d", rate);
     if (g_req_quantum > 0) P.properties_setf(props, PW_KEY_NODE_LATENCY, "%d/%d", g_req_quantum, rate);
     I.stream = P.stream_new(C.core, "Q-LiM input", props);
@@ -758,16 +774,28 @@ static void in_close_locked(void)
 void pwb_input_enable(bool on)
 {
     atomic_store(&I.want, on);
+    if (graph_active()) on = false;                  /* 2.2: graph mode - the channels have their own inputs */
     if (!g_connected || !C.loop) return;
     if (on == atomic_load(&I.open)) return;
     P.tl_lock(C.loop);
     if (on) in_open_locked(S.rate > 0 ? S.rate : 48000); else in_close_locked();
     P.tl_unlock(C.loop);
 }
-int pwb_input_channels(void) { return atomic_load(&I.open) ? 2 : 0; }
+int pwb_input_channels(void)
+{
+    if (graph_active() && g_connected && C.loop) {   /* 2.2: graph mode - the ports of the system's input */
+        P.tl_lock(C.loop);
+        int n = capture_ports();
+        P.tl_unlock(C.loop);
+        return n;
+    }
+    /* 2.1: 2 even while closed (it opens when a channel is armed) - so the inputs can be chosen before */
+    return atomic_load(&I.open) || C.core ? 2 : 0;
+}
 unsigned pwb_input_latency_frames(void)
 {
     unsigned q = atomic_load(&g_quantum);
+    if (graph_active()) return q ? q * 2 : 0;        /* 2.2: graph mode - in and out, in the same cycle */
     return q ? q * 3 : 0;                            /* out + in + the ring: about three cycles */
 }
 
@@ -819,6 +847,7 @@ int pwb_open(const char *target, int rate, int quantum, int channels,
         PW_KEY_MEDIA_CATEGORY, "Playback",
         PW_KEY_MEDIA_ROLE, "Production",
         PW_KEY_APP_NAME, "Q-LiM",
+        PW_KEY_APP_ICON_NAME, "qlim",          /* 2.1: the icon in patchbays (Patchance, qpwgraph, Helvum) */
         PW_KEY_NODE_NAME, "Q-LiM",
         PW_KEY_NODE_DESCRIPTION, "Q-LiM",
         PW_KEY_NODE_ALWAYS_PROCESS, "true",
@@ -1034,6 +1063,7 @@ int pwb_extra_open(const char *target, int rate, int channels, PwbRenderFn fn, v
         PW_KEY_MEDIA_CATEGORY, "Playback",
         PW_KEY_MEDIA_ROLE, "Production",
         PW_KEY_APP_NAME, "Q-LiM",
+        PW_KEY_APP_ICON_NAME, "qlim",
         PW_KEY_NODE_NAME, h == 0 ? "Q-LiM Extra 1" : h == 1 ? "Q-LiM Extra 2" : h == 2 ? "Q-LiM Extra 3" : h == 3 ? "Q-LiM Extra 4"
                         : h == 4 ? "Q-LiM Extra 5" : h == 5 ? "Q-LiM Extra 6" : h == 6 ? "Q-LiM Extra 7" : "Q-LiM Extra 8",
         PW_KEY_NODE_DESCRIPTION, nd,
@@ -1168,6 +1198,10 @@ typedef struct GChF {
     void            **ports;
     float           **bufs;              /* RT thread only */
     char            (*pname)[128];      /* the current names (port info - visible right away in pw-dump/Helvum) */
+    int               nin;                /* 2.2: the inputs "<name> In L/R" (2 per channel) */
+    void            **inports;
+    float           **inbufs;             /* RT thread only */
+    char            (*inpname)[128];
     int               state;              /* the last state of this node (filter_state_code) */
     bool              renamed;            /* the names in the registry (pw-link, qpwgraph, Patchance) are the old ones */
     uint64_t          rename_t;
@@ -1183,7 +1217,8 @@ typedef struct OwnLink {
 
 typedef struct { uint32_t out_port, in_port; uint64_t t; } PairT;
 typedef struct { uint32_t out_port, in_port; bool add; uint64_t t; } Delta;
-typedef struct { char name[128]; uint32_t in_port; uint64_t t; } Carry;   /* a link to another program - carried over to a new node */
+typedef struct { char name[128]; uint32_t in_port; uint64_t t; bool in; uint32_t out_port; } Carry;   /* a link to another program - carried over to a new node
+                                                                                     * (2.2: in = to our input "name" from out_port) */
 
 #define RBIT64(b) (1ull << (b))
 #define GRAPH_DELTA_NS   300000000ull    /* a change from outside is applied after 300 ms (if the ports still exist) */
@@ -1217,13 +1252,15 @@ static struct {
     Carry        *carry; int ncarry, cap_carry;
     /* last synchronized (main thread) */
     PwbRoute     *L; bool *Lk; int Lcap;
+    PwbRoute     *IL; bool *ILk;          /* 2.2: the inputs last synchronized (the masks wanted then; 0 = not armed) */
+    uint32_t      src_node;               /* 2.2: the input (capture) node the channels' inputs are linked from */
     PwbRoute      Lm; bool Lmk;
     bool          resync;
     int           want_nch; uint64_t want_t;
     /* RT */
     uint64_t      prev_pos, prev_dur, prev_cb_ns;
     bool          have_prev;
-} G = { .ch_node = SPA_ID_INVALID, .m_node = SPA_ID_INVALID, .target_node = SPA_ID_INVALID };
+} G = { .ch_node = SPA_ID_INVALID, .m_node = SPA_ID_INVALID, .target_node = SPA_ID_INVALID, .src_node = SPA_ID_INVALID };
 
 static bool graph_active(void) { return G.active; }
 bool pwb_graph_supported(void) { return pw_load() == 1 && F.ok; }
@@ -1264,6 +1301,7 @@ static void gch_process(void *data, struct spa_io_position *pos)
             float *b = F.filter_get_dsp_buffer(c->ports[k], n);
             if (b) memset(b, 0, n * sizeof(float));
         }
+        for (int k = 0; k < c->nin; ++k) (void)F.filter_get_dsp_buffer(c->inports[k], n);   /* 2.2: (take the input) */
         return;
     }
     uint64_t t0 = now_ns();
@@ -1281,7 +1319,8 @@ static void gch_process(void *data, struct spa_io_position *pos)
     atomic_store_explicit(&g_quantum, n, memory_order_relaxed);
     if (pos->clock.rate.denom) atomic_store_explicit(&g_graph_rate, pos->clock.rate.denom, memory_order_relaxed);
     for (int k = 0; k < c->nports; ++k) c->bufs[k] = F.filter_get_dsp_buffer(c->ports[k], n);
-    G.chfn(c->bufs, c->nports, n, G.user);
+    for (int k = 0; k < c->nin; ++k) c->inbufs[k] = F.filter_get_dsp_buffer(c->inports[k], n);   /* 2.2: NULL = nothing there */
+    G.chfn(c->bufs, c->nports, (const float *const *)c->inbufs, c->nin, n, G.user);
     atomic_store_explicit(&g_last_frames, n, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_callbacks, 1, memory_order_release);
 }
@@ -1409,7 +1448,11 @@ static GChF *gch_create(int nch, const char *const *names)
     c->ports = calloc((size_t)(np ? np : 1), sizeof(void *));
     c->bufs = calloc((size_t)(np ? np : 1), sizeof(float *));
     c->pname = calloc((size_t)(np ? np : 1), sizeof *c->pname);
-    if (!c->ports || !c->bufs || !c->pname) goto fail;
+    c->nin = np;                                  /* 2.2: In L/R for every channel */
+    c->inports = calloc((size_t)(np ? np : 1), sizeof(void *));
+    c->inbufs = calloc((size_t)(np ? np : 1), sizeof(float *));
+    c->inpname = calloc((size_t)(np ? np : 1), sizeof *c->inpname);
+    if (!c->ports || !c->bufs || !c->pname || !c->inports || !c->inbufs || !c->inpname) goto fail;
     c->f = F.filter_new(C.core, "Q-LiM", node_props("Q-LiM", "Q-LiM"));
     if (!c->f) goto fail;
     G.ch = c;                                     /* for gch_state */
@@ -1423,6 +1466,15 @@ static GChF *gch_create(int nch, const char *const *names)
             if (!c->ports[2 * i + sd]) { fprintf(stderr, ">>> PipeWire graph: cannot add port\n"); goto fail_f; }
         }
     }
+    for (int i = 0; i < nch; ++i) {               /* 2.2: the inputs (after all the outputs) */
+        char base[112];
+        port_base_name(i, nch, names, base, sizeof base);
+        for (int sd = 0; sd < 2; ++sd) {
+            snprintf(c->inpname[2 * i + sd], sizeof c->inpname[0], "%s In %s", base, sd ? "R" : "L");
+            c->inports[2 * i + sd] = add_dsp_port(c->f, PW_DIRECTION_INPUT, c->inpname[2 * i + sd], sd ? "FR" : "FL");
+            if (!c->inports[2 * i + sd]) { fprintf(stderr, ">>> PipeWire graph: cannot add an input port\n"); goto fail_f; }
+        }
+    }
     if (F.filter_connect(c->f, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) < 0) goto fail_f;
     return c;
 fail_f:
@@ -1430,7 +1482,7 @@ fail_f:
     F.filter_destroy(c->f);
 fail:
     if (G.ch == c) G.ch = NULL;
-    free(c->ports); free(c->bufs); free(c->pname); free(c);
+    free(c->ports); free(c->bufs); free(c->pname); free(c->inports); free(c->inbufs); free(c->inpname); free(c);
     return NULL;
 }
 
@@ -1442,7 +1494,7 @@ static void gch_destroy(GChF *c)
     if (atomic_load(&G.render) == c) atomic_store(&G.render, NULL);
     spa_hook_remove(&c->hook);
     F.filter_destroy(c->f);                       /* waits for the RT thread to let it go */
-    free(c->ports); free(c->bufs); free(c->pname); free(c);
+    free(c->ports); free(c->bufs); free(c->pname); free(c->inports); free(c->inbufs); free(c->inpname); free(c);
 }
 
 /* --- our links --- */
@@ -1539,6 +1591,22 @@ static void remove_pair(uint32_t out, uint32_t in)
     if (any) pdel_add(out, in);
 }
 
+/* 2.2: removes only OUR links out -> in (a link someone made in Patchance stays) */
+static void remove_own_pair(uint32_t out, uint32_t in)
+{
+    bool any = false;
+    for (int i = 0; i < G.nown; ++i) {
+        OwnLink *o = G.own[i];
+        if (o->proxy && o->out_port == out && o->in_port == in) { if (o->seen) any = true; P.proxy_destroy(o->proxy); }
+    }
+    if (any) pdel_add(out, in);
+}
+static bool own_has(uint32_t out, uint32_t in)
+{
+    for (int i = 0; i < G.nown; ++i) if (G.own[i]->proxy && G.own[i]->out_port == out && G.own[i]->in_port == in) return true;
+    return false;
+}
+
 static void push_bit(uint32_t out, uint32_t in, bool want)
 {
     bool have = t_link_pair(out, in) != NULL || own_pending(out, in);
@@ -1551,11 +1619,16 @@ static bool our_out_port(const GPort *p)
 {
     return p && p->dir == 1 && G.active && (p->node == G.ch_node || p->node == G.m_node);
 }
+static bool our_in_port(const GPort *p)          /* 2.2: a channel's input */
+{
+    return p && p->dir == 0 && G.active && p->node == G.ch_node && G.ch_node != SPA_ID_INVALID;
+}
 
 static void graph_port_event(const GPort *p)
 {
     if (!G.active) return;
-    if (p->node == G.target_node || p->node == G.ch_node || p->node == G.m_node) G.resync = true;
+    if (p->node == G.target_node || p->node == G.ch_node || p->node == G.m_node ||
+        (p->node == G.src_node && G.src_node != SPA_ID_INVALID)) G.resync = true;
 }
 
 static void delta_push(uint32_t out, uint32_t in, bool add)
@@ -1568,7 +1641,7 @@ static void delta_push(uint32_t out, uint32_t in, bool add)
 
 static void graph_link_added(uint32_t out, uint32_t in)
 {
-    if (!G.active || !our_out_port(t_port(out))) return;
+    if (!G.active || (!our_out_port(t_port(out)) && !our_in_port(t_port(in)))) return;
     for (int i = 0; i < G.nown; ++i) {
         OwnLink *o = G.own[i];
         if (o->proxy && !o->seen && o->out_port == out && o->in_port == in) { o->seen = true; return; }
@@ -1578,7 +1651,7 @@ static void graph_link_added(uint32_t out, uint32_t in)
 
 static void graph_link_removed(uint32_t out, uint32_t in)
 {
-    if (!G.active || !our_out_port(t_port(out))) return;
+    if (!G.active || (!our_out_port(t_port(out)) && !our_in_port(t_port(in)))) return;
     for (int i = 0; i < G.npdel; ++i)
         if (G.pdel[i].out_port == out && G.pdel[i].in_port == in) { G.pdel[i] = G.pdel[--G.npdel]; return; }
     delta_push(out, in, false);
@@ -1602,6 +1675,34 @@ static bool map_pair(uint32_t out, uint32_t in, int *item, int *side, int *bit)
     return false;
 }
 
+/* 2.2: (capture port -> a channel's input) -> which channel, which side, which port of the input. */
+static bool map_in_pair(uint32_t out, uint32_t in, int *item, int *side, int *bit)
+{
+    GPort *po = t_port(out), *pi = t_port(in);
+    if (!po || !pi || po->dir != 1 || pi->dir != 0) return false;
+    if (G.ch_node == SPA_ID_INVALID || pi->node != G.ch_node) return false;
+    if (G.src_node == SPA_ID_INVALID || po->node != G.src_node || po->idx >= 64) return false;
+    *item = (int)(pi->idx / 2); *side = (int)(pi->idx % 2); *bit = (int)po->idx;
+    return true;
+}
+
+/* 2.2: the input node: the system's default input (or the first one) */
+static uint32_t find_src_node(void)
+{
+    for (int i = 0; i < PWB_MAX_SINKS; ++i)
+        if (C.srcs[i].used && C.default_source[0] && strcmp(C.srcs[i].name, C.default_source) == 0) return C.srcs[i].id;
+    for (int i = 0; i < PWB_MAX_SINKS; ++i) if (C.srcs[i].used) return C.srcs[i].id;
+    return SPA_ID_INVALID;
+}
+static int capture_ports(void)
+{
+    int n = 0;
+    if (G.src_node == SPA_ID_INVALID) return 0;
+    for (int i = 0; i < T.np; ++i)
+        if (T.p[i].node == G.src_node && T.p[i].dir == 1 && (int)T.p[i].idx + 1 > n) n = (int)T.p[i].idx + 1;
+    return n > 64 ? 64 : n;
+}
+
 static int target_inputs(void)
 {
     int n = 0;
@@ -1623,11 +1724,11 @@ static void graph_teardown_filters(void)
 static void graph_free_tables(void)
 {
     for (int i = 0; i < G.nown; ++i) free(G.own[i]);      /* the proxies were destroyed by core_disconnect */
-    free(G.own); free(G.pdel); free(G.dl); free(G.L); free(G.Lk); free(G.carry);
-    G.own = NULL; G.pdel = NULL; G.dl = NULL; G.L = NULL; G.Lk = NULL; G.carry = NULL;
+    free(G.own); free(G.pdel); free(G.dl); free(G.L); free(G.Lk); free(G.carry); free(G.IL); free(G.ILk);
+    G.own = NULL; G.pdel = NULL; G.dl = NULL; G.L = NULL; G.Lk = NULL; G.carry = NULL; G.IL = NULL; G.ILk = NULL;
     G.ncarry = G.cap_carry = 0;
     G.nown = G.cap_own = G.npdel = G.cap_pdel = G.ndl = G.cap_dl = G.Lcap = 0;
-    G.ch_node = G.m_node = G.target_node = SPA_ID_INVALID;
+    G.ch_node = G.m_node = G.target_node = G.src_node = SPA_ID_INVALID;
     G.active = false;
 }
 
@@ -1718,7 +1819,8 @@ int pwb_graph_open(const char *target, int rate, int quantum, int nch, const cha
     if (hw <= 0) hw = sl->s.channels > 0 ? sl->s.channels : 2;
     printf(">>> PipeWire graph: nodes 'Q-LiM' (id %u, %d channels) and 'Q-LiM Master' (id %u) -> %s (%d inputs)\n",
            G.ch_node, nch, G.m_node, S.target_desc, hw);
-    if (atomic_load(&I.want)) in_open_locked(rate);     /* 1.4: a channel is armed */
+    /* 2.2: no separate input stream in graph mode - every channel has its own inputs (linked from the card) */
+    G.src_node = find_src_node();
     P.tl_unlock(C.loop);
     if (out_hw_ports) *out_hw_ports = hw;
     return 0;
@@ -1744,7 +1846,13 @@ static void resize_L(int nch)
     bool *nk = realloc(G.Lk, sizeof(bool) * (size_t)nc);
     if (!nk) return;
     G.Lk = nk;
-    for (int i = G.Lcap; i < nc; ++i) { G.L[i] = (PwbRoute){ 0, 0 }; G.Lk[i] = false; }
+    PwbRoute *nil = realloc(G.IL, sizeof(PwbRoute) * (size_t)nc);   /* 2.2 */
+    if (!nil) return;
+    G.IL = nil;
+    bool *nik = realloc(G.ILk, sizeof(bool) * (size_t)nc);
+    if (!nik) return;
+    G.ILk = nik;
+    for (int i = G.Lcap; i < nc; ++i) { G.L[i] = (PwbRoute){ 0, 0 }; G.Lk[i] = false; G.IL[i] = (PwbRoute){ 0, 0 }; G.ILk[i] = false; }
     G.Lcap = nc;
 }
 
@@ -1765,6 +1873,20 @@ static void gch_rebuild(int nch, const char *const *names)
             snprintf(c->name, sizeof c->name, "%s", G.ch->pname[po->idx]);
             c->in_port = T.l[i].in_port;
             c->t = now_ns();
+            c->in = false; c->out_port = 0;
+        }
+        /* 2.2: the links INTO the channels' inputs that are not ours (made in Patchance: a microphone, another program) */
+        for (int i = 0; i < T.nl; ++i) {
+            GPort *pi = t_port(T.l[i].in_port);
+            if (!pi || pi->node != G.ch_node || pi->dir != 0 || (int)pi->idx >= G.ch->nin) continue;
+            if (own_has(T.l[i].out_port, T.l[i].in_port)) continue;      /* ours: made again from the masks */
+            Carry *nc = grow(G.carry, &G.cap_carry, G.ncarry + 1, sizeof(Carry));
+            if (!nc) break;
+            G.carry = nc;
+            Carry *c = &G.carry[G.ncarry++];
+            snprintf(c->name, sizeof c->name, "%s", G.ch->inpname[pi->idx]);
+            c->in = true; c->out_port = T.l[i].out_port; c->in_port = 0;
+            c->t = now_ns();
         }
     }
     /* the old node keeps playing until the new one is ready (no interruption) */
@@ -1774,7 +1896,7 @@ static void gch_rebuild(int nch, const char *const *names)
     G.old_node = prev_node;
     G.ch = NULL;
     G.ch_node = SPA_ID_INVALID;
-    for (int i = 0; i < G.Lcap; ++i) G.Lk[i] = false;
+    for (int i = 0; i < G.Lcap; ++i) { G.Lk[i] = false; G.ILk[i] = false; }
     G.resync = true;
 #ifdef PWB_DEBUG
     fprintf(stderr, "PWDBG %.4f create new\n", now_ns() / 1e9);
@@ -1800,7 +1922,8 @@ static void old_finish(void)
     for (int i = 0; i < G.nown; ++i) {
         OwnLink *o = G.own[i];
         GPort *po = o->proxy ? t_port(o->out_port) : NULL;
-        if (po && po->node == G.old_node) P.proxy_destroy(o->proxy);
+        GPort *pi = o->proxy ? t_port(o->in_port) : NULL;              /* 2.2: and our links into its inputs */
+        if ((po && po->node == G.old_node) || (pi && pi->node == G.old_node)) P.proxy_destroy(o->proxy);
     }
     gch_destroy(G.old);
     G.old = NULL;
@@ -1836,7 +1959,7 @@ static void switch_step(int nch, uint64_t now)
     }
 }
 
-int pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, bool quiet)
+int pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, PwbInRoute *ins, bool quiet)
 {
     if (!g_connected || !G.active || atomic_load(&C.core_dead)) return -1;
     if (nch < 0) nch = 0;
@@ -1884,6 +2007,20 @@ int pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute
             G.ch->renamed = true;
             G.ch->rename_t = now;
         }
+        for (int sd = 0; sd < 2 && 2 * i + sd < G.ch->nin; ++sd) {     /* 2.2: the inputs */
+            snprintf(nm, sizeof nm, "%s In %s", base, sd ? "R" : "L");
+            if (strcmp(nm, G.ch->inpname[2 * i + sd]) == 0) continue;
+            snprintf(G.ch->inpname[2 * i + sd], sizeof G.ch->inpname[0], "%s", nm);
+            struct spa_dict_item it[] = { SPA_DICT_ITEM_INIT(PW_KEY_PORT_NAME, G.ch->inpname[2 * i + sd]) };
+            struct spa_dict d = SPA_DICT_INIT(it, 1);
+            F.filter_update_properties(G.ch->f, G.ch->inports[2 * i + sd], &d);
+            G.ch->renamed = true;
+            G.ch->rename_t = now;
+        }
+    }
+    {   /* 2.2: the system input may change (another default, a card plugged in) */
+        uint32_t sn = find_src_node();
+        if (sn != G.src_node) { G.src_node = sn; for (int i = 0; i < G.Lcap; ++i) G.ILk[i] = false; }
     }
 
     /* 3) garbage: destroyed links, old "removed by us" ones */
@@ -1914,7 +2051,21 @@ int pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute
         if (now - dd.t < GRAPH_DELTA_NS) { immature = true; ++i; continue; }
         G.dl[i] = G.dl[--G.ndl];
         int item, side, bit;
-        if (!map_pair(dd.out_port, dd.in_port, &item, &side, &bit)) continue;
+        if (!map_pair(dd.out_port, dd.in_port, &item, &side, &bit)) {
+            /* 2.2: a card input -> a channel's input, changed in Patchance while the channel is armed: its input changes */
+            if (!ins || !map_in_pair(dd.out_port, dd.in_port, &item, &side, &bit) || item >= nch || !ins[item].active) continue;
+            bool ex = t_link_pair(dd.out_port, dd.in_port) != NULL;
+            if (ex != dd.add) continue;
+            uint64_t m = RBIT64(bit);
+            uint64_t *v = side ? &ins[item].r : &ins[item].l;
+            uint64_t *lv = side ? &G.IL[item].r : &G.IL[item].l;
+            uint64_t nv = dd.add ? (*v | m) : (*v & ~m);
+            if (nv != *v) { *v = nv; changed = 1; }
+            *lv = dd.add ? (*lv | m) : (*lv & ~m);
+            printf(">>> PipeWire graph: input %d -> channel %d In %s %s from outside\n", bit + 1, item + 1, side ? "R" : "L",
+                   dd.add ? "connected" : "disconnected");
+            continue;
+        }
         /* whether it is still true (connected -> there is still a link; disconnected -> there is none any more) */
         bool exists = t_link_pair(dd.out_port, dd.in_port) != NULL;
         if (exists != dd.add) continue;
@@ -1978,11 +2129,52 @@ int pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute
         }
         if (sd) G.Lm.r = want; else G.Lm.l = want;
     }
+    /* 2.2: the channels' inputs: while a channel is armed, the card's chosen inputs are linked to its In L/R.
+     * Only the bits that changed are touched, so a link made by hand in Patchance stays; when it is disarmed, only
+     * our own links go. */
+    int ncap = capture_ports();
+    for (int i = 0; ins && i < nch && G.ch->nin >= 2 * nch; ++i) {
+        bool fresh = !G.ILk[i] || G.resync;
+        bool ok_i = true;
+        for (int sd = 0; sd < 2; ++sd) {
+            uint64_t want = ins[i].active ? (sd ? ins[i].r : ins[i].l) : 0;
+            uint64_t last = fresh ? 0 : (sd ? G.IL[i].r : G.IL[i].l);
+            if (!fresh && want == last) continue;
+            GPort *pi = t_port_at(G.ch_node, 0, (uint32_t)(2 * i + sd));
+            if (!pi) { ok_i = false; continue; }
+            for (int k = 0; k < ncap; ++k) {
+                uint64_t m = RBIT64(k);
+                if (!((want | last) & m)) continue;
+                GPort *po = t_port_at(G.src_node, 1, (uint32_t)k);
+                if (!po) continue;
+                bool have = t_link_pair(po->id, pi->id) != NULL || own_pending(po->id, pi->id);
+                if ((want & m) && !have) own_create(po->id, pi->id);
+                else if (!(want & m) && (last & m) && have) {
+                    if (ins[i].active) remove_pair(po->id, pi->id);       /* another input chosen in Q-LiM */
+                    else remove_own_pair(po->id, pi->id);                /* disarmed: only ours */
+                }
+            }
+            if (sd) G.IL[i].r = want; else G.IL[i].l = want;
+        }
+        if (ok_i) G.ILk[i] = true;
+    }
     if (all) { G.Lmk = true; G.resync = false; }
     /* the carried-over links to other programs */
     for (int i = 0; i < G.ncarry; ) {
         Carry *c = &G.carry[i];
         bool done = now - c->t > GRAPH_PDEL_NS;
+        if (c->in) {                                 /* 2.2: into one of our inputs */
+            for (int k = 0; k < G.ch->nin && !done; ++k) {
+                if (strcmp(G.ch->inpname[k], c->name) != 0) continue;
+                GPort *pi = t_port_at(G.ch_node, 0, (uint32_t)k);
+                if (!pi) break;
+                if (t_port(c->out_port) && !t_link_pair(c->out_port, pi->id) && !own_pending(c->out_port, pi->id))
+                    own_create(c->out_port, pi->id);
+                done = true;
+            }
+            if (done) G.carry[i] = G.carry[--G.ncarry]; else ++i;
+            continue;
+        }
         for (int k = 0; k < G.ch->nports && !done; ++k) {
             if (strcmp(G.ch->pname[k], c->name) != 0) continue;
             GPort *po = t_port_at(G.ch_node, 1, (uint32_t)k);

@@ -8,6 +8,7 @@
 #   sh packaging/build-deps.sh gnu32  -> $PKGROOT/gnu32/prefix  (32-bit glibc, i686; needs build-rt-gnu32.sh first)
 #   sh packaging/build-deps.sh win32  -> $PKGROOT/win32/prefix (32-bit Windows XP and newer, llvm-mingw i686 msvcrt)
 #   sh packaging/build-deps.sh win64  -> $PKGROOT/win64/prefix (1.4.7: only libsndfile + its codecs, static, for Makefile.win)
+#   sh packaging/build-deps.sh winarm64 -> $PKGROOT/winarm64/prefix (2.3: Windows 10/11 on ARM, llvm-mingw aarch64, all static)
 # packaging/patches/*.patch are applied to the sources first (1.4.7: mpg123 - no holes of silence on bad MP3 frames).
 # Sources are expected in $PKGROOT/src (see packaging/fetch-sources.sh).
 set -e
@@ -28,6 +29,16 @@ if [ "$T" = win64 ]; then
     XINC=""
     ARCH="-D_WIN32_WINNT=0x0601 -DWINVER=0x0601"
     CROSS="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64 -DCMAKE_RC_COMPILER=$RC -DCMAKE_FIND_ROOT_PATH=$P \
+           -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
+           -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER"
+elif [ "$T" = winarm64 ]; then
+    LLVM=${LLVM:-/opt/win/llvm-mingw-20241217-msvcrt-ubuntu-20.04-x86_64}
+    TC=$LLVM/bin/aarch64-w64-mingw32
+    export CC="$TC-clang" CXX="$TC-clang++" AR="$LLVM/bin/llvm-ar" RANLIB="$LLVM/bin/llvm-ranlib" RC="$TC-windres"
+    HOSTARG="--host=aarch64-w64-mingw32"
+    XINC=""
+    ARCH="-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
+    CROSS="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 -DCMAKE_RC_COMPILER=$RC -DCMAKE_FIND_ROOT_PATH=$P \
            -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
            -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER"
 elif [ "$T" = win32 ]; then
@@ -75,7 +86,7 @@ else
     XINC="-I$PKGROOT/glinc"            # OpenGL headers (from libglvnd) for SDL's OpenGL renderer
     CROSS=""
 fi
-if [ "$T" = win32 ] || [ "$T" = win64 ]; then export CFLAGS="-O2 $ARCH" CXXFLAGS="-O2 $ARCH"
+if [ "$T" = win32 ] || [ "$T" = win64 ] || [ "$T" = winarm64 ]; then export CFLAGS="-O2 $ARCH" CXXFLAGS="-O2 $ARCH"
 else export CFLAGS="-O2 -fPIC $ARCH $XINC" CXXFLAGS="-O2 -fPIC $ARCH $XINC"; fi
 export PKG_CONFIG_PATH="$P/lib/pkgconfig" PKG_CONFIG_LIBDIR="$P/lib/pkgconfig"
 CM="cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$P -DCMAKE_PREFIX_PATH=$P -DCMAKE_INSTALL_LIBDIR=lib \
@@ -104,7 +115,7 @@ for pf in "$HERE_P"/*.patch; do
     fi
 done
 
-if [ "$T" != win32 ] && [ "$T" != win64 ] && [ ! -f "$B/alsa.done" ]; then
+if [ "$T" != win32 ] && [ "$T" != win64 ] && [ "$T" != winarm64 ] && [ ! -f "$B/alsa.done" ]; then
     step alsa
     rm -rf "$B/alsa" && cp -r "$SRC/alsa-lib" "$B/alsa" && cd "$B/alsa"
     (autoreconf -fi && ./configure $HOSTARG --prefix="$P" --enable-shared --disable-static --disable-python \
@@ -127,7 +138,7 @@ if [ ! -f "$B/lame.done" ]; then
     touch "$B/lame.done"
 fi
 
-{ [ "$T" = win32 ] || [ "$T" = win64 ]; } && SNDF_CF="-DFLAC__NO_DLL" || SNDF_CF=""
+{ [ "$T" = win32 ] || [ "$T" = win64 ] || [ "$T" = winarm64 ]; } && SNDF_CF="-DFLAC__NO_DLL" || SNDF_CF=""
 CFLAGS="$CFLAGS $SNDF_CF" cmk sndfile "$SRC/libsndfile" -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_CPACK=OFF \
     -DENABLE_EXTERNAL_LIBS=ON -DENABLE_MPEG=ON -DINSTALL_MANPAGES=OFF -DBUILD_REGTEST=OFF
 [ "$T" = win64 ] && { echo "=== [$T] libsndfile + codecs in $P"; exit 0; }
@@ -146,6 +157,17 @@ cmk portaudio "$SRC/portaudio" -DPA_BUILD_SHARED_LIBS=OFF $PA_ASIO -DPA_USE_DS=O
     -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON
 cmk sdl2 "$SRC/SDL" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_AUDIO=OFF -DSDL_HIDAPI=OFF \
     -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_VULKAN=OFF -DSDL_RENDER_D3D11=OFF -DSDL_RENDER_D3D12=OFF
+cmk sdl2_ttf "$SRC/SDL_ttf" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_INSTALL=ON \
+    -DSDL2TTF_BUILD_SHARED_LIBS=OFF
+echo "=== [$T] all libraries in $P"; exit 0
+fi
+
+if [ "$T" = winarm64 ]; then
+# Windows 10/11 on ARM: WASAPI, WDM-KS, MME, DirectSound (no ASIO: hardly any ARM64 ASIO drivers exist)
+cmk portaudio "$SRC/portaudio" -DPA_BUILD_SHARED_LIBS=OFF -DPA_USE_ASIO=OFF -DPA_USE_DS=ON -DPA_USE_WMME=ON \
+    -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON
+cmk sdl2 "$SRC/SDL" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_AUDIO=OFF -DSDL_HIDAPI=OFF \
+    -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_VULKAN=OFF -DSDL_RENDER_D3D12=OFF
 cmk sdl2_ttf "$SRC/SDL_ttf" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DSDL2TTF_INSTALL=ON \
     -DSDL2TTF_BUILD_SHARED_LIBS=OFF
 echo "=== [$T] all libraries in $P"; exit 0

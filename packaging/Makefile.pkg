@@ -131,9 +131,10 @@ tree: $(OUT)/qlim $(SEP_HELPER)
 	for s in 16 24 32 48 64 128 256 512; do \
 	    mkdir -p $(ROOT)/usr/share/icons/hicolor/$${s}x$${s}/apps $(ROOT)/usr/share/icons/hicolor/$${s}x$${s}/mimetypes; \
 	    cp assets/icons/qlim-$$s.png $(ROOT)/usr/share/icons/hicolor/$${s}x$${s}/apps/qlim.png; \
+	    cp assets/icons/qlim-$$s.png $(ROOT)/usr/share/icons/hicolor/$${s}x$${s}/apps/q-lim.png; \
 	    cp assets/icons/qlim-project-$$s.png $(ROOT)/usr/share/icons/hicolor/$${s}x$${s}/mimetypes/application-x-qlim-project.png; \
 	done
-	mkdir -p $(ROOT)/usr/share/icons/hicolor/scalable/apps && cp assets/icons/qlim.svg $(ROOT)/usr/share/icons/hicolor/scalable/apps/qlim.svg
+	mkdir -p $(ROOT)/usr/share/icons/hicolor/scalable/apps && cp assets/icons/qlim.svg $(ROOT)/usr/share/icons/hicolor/scalable/apps/qlim.svg && cp assets/icons/qlim.svg $(ROOT)/usr/share/icons/hicolor/scalable/apps/q-lim.svg
 
 # Test builds (2.0.0): BUILD = the package number (2.0.0-BUILD), always higher than the last one, so a new test
 # build installs over the old one without "a later version is already installed"; CODE = a short code name of the

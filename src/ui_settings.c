@@ -222,7 +222,14 @@ void draw_audio_settings_dialog(int screen_w, int screen_h)
 
     GfxDialogBackdrop(70);
 
-    const int dlg_w = 640;
+    /* 2.2.6: as wide as the buttons need: with ASIO there is one more ("ASIO Panel") - it used to slide under "Apply" */
+    int left_w = 20 + 120 + 10 + 150;                    /* Refresh, Sound Cards... */
+#ifdef _WIN32
+    if (audio_device_is_asio(g_audio_dlg_config.device_index)) left_w += 10 + 130;   /* ASIO Panel */
+#endif
+    int dlg_w = left_w + 24 + (2 * 120 + 30);            /* ... a gap, Apply, Cancel */
+    if (dlg_w < 640) dlg_w = 640;
+    if (dlg_w > screen_w - 16) dlg_w = screen_w - 16;
     const int dlg_h = 503;
     const int dlg_x = (screen_w - dlg_w) / 2;
     const int dlg_y = (screen_h - dlg_h) / 2;

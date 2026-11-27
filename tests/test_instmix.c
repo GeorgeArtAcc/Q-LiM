@@ -9,6 +9,7 @@
 #include "../src/fxchain.h"
 #include "../src/midiq.h"
 #include "../src/project.h"
+int midi_tag_of(const char *name);
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,8 +54,13 @@ int main(int argc, char **argv)
     for (int c = 0; c < 3; ++c) session_add_channel(s, NULL);
     session_add_scene(s);
     atomic_store(&s->audio_running, false);
-    session_fx_add(s, 0, "CLAP", "Kars", kars);
-    session_fx_add(s, 1, "VST3", "Nekobi", neko);
+    /* (other instruments can stand in: INSTMIX_A / INSTMIX_B = "FORMAT|name|path|id") */
+    char fa[16] = "CLAP", fb[16] = "VST3", na[64] = "Kars", nb[64] = "Nekobi";
+    const char *ea = getenv("INSTMIX_A"), *eb = getenv("INSTMIX_B");
+    if (ea) sscanf(ea, "%15[^|]|%63[^|]|%1199s", fa, na, kars);
+    if (eb) sscanf(eb, "%15[^|]|%63[^|]|%1199s", fb, nb, neko);
+    session_fx_add(s, 0, fa, na, kars);
+    session_fx_add(s, 1, fb, nb, neko);
     wait_loaded(s);
     CHECK(fxchain_has_instrument(s, 0) && fxchain_has_instrument(s, 1) && !fxchain_has_instrument(s, 2), "two instrument channels + one audio channel");
     float pk[3];
@@ -126,6 +132,48 @@ int main(int argc, char **argv)
     session_fx_toggle_bypass(s, 0, 0);
     for (int i = 0; i < 50; ++i) { fxchain_sync(s); nap(2000); }
 
+    /* 2.1: Routing > Inputs - every channel can listen to its own MIDI device (two keyboards, two instruments) */
+    run(s, 300, pk);
+    session_set_midi_input(s, 0, 2, "Keyboard A", 0);
+    session_set_midi_input(s, 1, 2, "Keyboard B", 0);
+    int ta = atomic_load(&s->channels[0].midi_in_tag), tb = atomic_load(&s->channels[1].midi_in_tag);
+    CHECK(ta > 0 && tb > 0 && ta != tb, "two devices get two numbers (%d %d)", ta, tb);
+    session_set_midi_target(s, 1);                  /* channel 2 selected - but keyboard A belongs to channel 1 */
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x90, 60, 110);
+    run(s, 20, pk);
+    CHECK(pk[0] > 0.01 && pk[1] < 1e-6, "keyboard A plays channel 1 only (%.3f %.4f)", pk[0], pk[1]);
+    midiq_push_dev(MIDIQ_HW, tb, false, 0x90, 64, 110);
+    run(s, 20, pk);
+    CHECK(pk[1] > 0.01, "keyboard B plays channel 2 (%.3f)", pk[1]);
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x80, 60, 0);
+    midiq_push_dev(MIDIQ_HW, tb, false, 0x80, 64, 0);
+    run(s, 300, pk); run(s, 10, pk);
+    CHECK(pk[0] < 0.002 && pk[1] < 0.002, "their notes end (%.4f %.4f)", pk[0], pk[1]);
+    midiq_push_dev(MIDIQ_HW, midi_tag_of("Keyboard C"), false, 0x90, 62, 110);   /* nobody listens to C, ch 2 has its own */
+    run(s, 20, pk);
+    CHECK(pk[0] < 1e-6 && pk[1] < 1e-6, "an unassigned keyboard plays nothing here (%.4f %.4f)", pk[0], pk[1]);
+    midiq_push_dev(MIDIQ_HW, midi_tag_of("Keyboard C"), false, 0x80, 62, 0);
+    /* MIDI channel filter: channel 1 = all devices, MIDI channel 2 only */
+    session_set_midi_input(s, 0, 1, "", 2);
+    session_set_midi_input(s, 1, 0, "", 0);        /* channel 2 back to "when selected" */
+    session_set_midi_target(s, 1);
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x90, 60, 110);   /* MIDI channel 1 -> not channel 1, goes to the selected */
+    run(s, 20, pk);
+    CHECK(pk[0] < 1e-6 && pk[1] > 0.01, "MIDI ch 1 -> the selected channel (%.4f %.3f)", pk[0], pk[1]);
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x91, 67, 110);   /* MIDI channel 2 -> channel 1 */
+    run(s, 20, pk);
+    CHECK(pk[0] > 0.01, "MIDI ch 2 -> channel 1 (%.3f)", pk[0]);
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x80, 60, 0);
+    midiq_push_dev(MIDIQ_HW, ta, false, 0x81, 67, 0);
+    run(s, 300, pk); run(s, 10, pk);
+    CHECK(pk[0] < 0.002 && pk[1] < 0.002, "and they end (%.4f %.4f)", pk[0], pk[1]);
+    key(1, 61, 110);                                       /* the computer keyboard still plays the selected one */
+    run(s, 20, pk);
+    CHECK(pk[1] > 0.01 && pk[0] < 1e-6, "computer keys -> the selected channel (%.3f %.4f)", pk[1], pk[0]);
+    key(0, 61, 0); run(s, 300, pk);
+    session_set_midi_input(s, 1, 2, "Keyboard B", 5);      /* saved with the project (checked after loading) */
+    session_set_rec_input(s, 2, 3, false);
+
     /* the settings of the instrument go into the project */
     QPlug *qp = fxchain_find(s, 1, 0);
     int np = qplug_param_count(qp);
@@ -145,6 +193,13 @@ int main(int argc, char **argv)
     QPlug *q2 = fxchain_find(t, 1, 0);
     float v = q2 ? qplug_param_get(q2, 2) : -1;
     CHECK(q2 && fabsf(v - 0.83f) < 0.01f, "the instrument's knob comes back (%.3f)", v);
+    CHECK(atomic_load(&t->channels[1].midi_in_mode) == 2 && strcmp(t->channels[1].midi_in_dev, "Keyboard B") == 0
+          && atomic_load(&t->channels[1].midi_in_chan) == 5 && atomic_load(&t->channels[0].midi_in_mode) == 1
+          && atomic_load(&t->channels[0].midi_in_chan) == 2, "the MIDI inputs come back (%d %s %d / %d %d)",
+          atomic_load(&t->channels[1].midi_in_mode), t->channels[1].midi_in_dev, atomic_load(&t->channels[1].midi_in_chan),
+          atomic_load(&t->channels[0].midi_in_mode), atomic_load(&t->channels[0].midi_in_chan));
+    CHECK(atomic_load(&t->channels[2].rec_in_first) == 3 && !atomic_load(&t->channels[2].rec_in_stereo), "the audio input comes back (mono input 4)");
+    session_set_midi_input(t, 1, 0, "", 0);
     session_set_midi_target(t, 1);
     key(1, 48, 120);
     run(t, 20, pk);

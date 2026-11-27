@@ -16,7 +16,10 @@ void midiq_push(int src, unsigned char st, unsigned char d1, unsigned char d2); 
 void midiq_push_free(int src, unsigned char st, unsigned char d1, unsigned char d2);
 /* 1.3: to one channel directly (the MIDI editor's preview), not to the armed one */
 void midiq_push_to(int src, int channel, unsigned char st, unsigned char d1, unsigned char d2);
-/* the audio thread: out[i] = status, data1, data2, channel+1 (0 = the armed channel), | 0x80 = "free" (midiq_push_free) */
-int  midiq_pop(unsigned char (*out)[4], int max);
+/* 2.1: from a MIDI device, with its tag (midi_tag_of, 1..) so channels can listen to one device only */
+void midiq_push_dev(int src, int tag, bool free_in, unsigned char st, unsigned char d1, unsigned char d2);
+/* the audio thread: out[i] = status, data1, data2, channel+1 (0 = the armed channel) | 0x80 = "free",
+ * device tag (0 = the program itself) */
+int  midiq_pop(unsigned char (*out)[5], int max);
 
 #endif

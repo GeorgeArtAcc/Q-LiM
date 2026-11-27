@@ -66,7 +66,8 @@ static void draw_clip_bpm_panel(Session *s, int ch, int sc, float px, float py, 
     bool warp = session_get_clip_warp(s, ch, sc);
     bool busy = session_clip_bpm_busy(s, ch, sc);
     float orig = session_clip_bpm_orig(s, ch, sc);
-    float master = session_get_tempo(s);
+    float master = warp ? session_clip_bpm_play(s, ch, sc) : session_get_tempo(s);   /* 2.2: its own tempo line, if any */
+    if (master <= 0.0f) master = session_get_tempo(s);
     Vector2 m = GetMousePosition();
     bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_edit_menu_open && !g_play_menu_open && !g_audio_dlg_open;
 
@@ -672,6 +673,27 @@ static int ed_hit(const EditList *e, double view0, double fpp, float x, float wa
     int k = edit_find(e, (int64_t)mf);
     if (k >= 0) { *idx = k; return HZ_BODY; }
     return HZ_NONE;
+}
+
+/* 2.2.2: the height of the waveform: the clip's Gain makes it taller / lower.
+ * 2.2.4: the height is the real (linear) level, as before - only where it would be a flat line (below about -26 dB,
+ * under 5 % of the height) a small floor shows that something is there: 8 % x a dB scale of 80 dB
+ * (-40 dB -> 4 %, -60 dB -> 2 %, -80 dB -> 0). Louder parts are drawn exactly as they are. */
+static float g_wg = 1.0f;     /* the clip gain (linear) */
+static inline float wsh(float a)
+{
+    float m = fabsf(a) * g_wg;
+    if (m > 1.0f) m = 1.0f;
+    if (m < 0.08f) {
+        float q = m > 1e-6f ? 0.08f * (1.0f + 20.0f * log10f(m) * (1.0f / 80.0f)) : 0.0f;
+        if (q > m) m = q;
+    }
+    return a < 0.0f ? -m : m;
+}
+static inline void pv_shape(PeakVal *v)
+{
+    v->lmin = wsh(v->lmin); v->lmax = wsh(v->lmax); v->rmin = wsh(v->rmin); v->rmax = wsh(v->rmax);
+    v->lrms = wsh(v->lrms); v->rrms = wsh(v->rrms);
 }
 
 /* fingerprint of the list (for the detailed waveform cache; the pointer may be reused after free) */
@@ -1314,7 +1336,9 @@ void draw_waveform_zone(Session *s,
         bool has_sur = session_get_surround(s, g_selected_ch, NULL) && !session_is_midi(s, g_selected_ch, g_selected_scene) &&
                        session_clip_mc_mode(s, g_selected_ch, g_selected_scene) != CLIP_MC_MULTI;   /* 1.4.24 */
         float sur_w = has_sur ? (float)ui_text_w("Surround", 11) + 14.0f + 4.0f : 0.0f;   /* 1.4.19 */
-        float all_w = fw_[0] + fw_[1] + fw_[2] + fmt_w + 3 * 4.0f + sur_w;
+        bool can_tl = cl->mc_mode != CLIP_MC_MULTI;                                     /* 2.2: the tempo lane */
+        float tl_w = can_tl ? (float)ui_text_w("Tempo", 11) + 14.0f + 4.0f : 0.0f;
+        float all_w = fw_[0] + fw_[1] + fw_[2] + fmt_w + 3 * 4.0f + sur_w + tl_w;
         float cgx = tools_x - all_w - 10, text_end = tools_x;
         if (cgx > x + 160) {
             bool en = !g_ti_active && !g_ctx_open && !g_audio_dlg_open && !g_file_menu_open && !g_edit_menu_open && !g_play_menu_open;
@@ -1399,6 +1423,20 @@ void draw_waveform_zone(Session *s,
                 if (hv) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
                 if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ui_open_surround(s, g_selected_ch);   /* 2.1: the path is edited in the window */
             }
+            if (can_tl) {   /* 2.2: shows / hides the clip's tempo lane under the waveform */
+                Rectangle br = { fx_ + fmt_w + 4 + sur_w, y + 2, tl_w - 4, WAVE_HDR_H - 4 };
+                bool hv = en && g_vf_id == 0 && CheckCollisionPointRec(GetMousePosition(), br);
+                int np = session_clip_get_tempo_auto(s, g_selected_ch, g_selected_scene, NULL, 0);
+                Color tcol = { 255, 170, 60, 255 };
+                DrawRectangleRounded(br, R_CELL, g_tlane_on ? tcol : (hv ? g_theme.cell_hover : g_theme.panel_bg2));
+                DrawRectangleRoundedLines(br, R_CELL, 1, np ? tcol : g_theme.text_dim);
+                ui_text("Tempo", (int)(br.x + (br.width - ui_text_w("Tempo", 11)) / 2), (int)br.y + 4, 11, g_tlane_on ? g_theme.bg : g_theme.text);
+                if (hv) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+                if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    g_tlane_on = !g_tlane_on;
+                    if (g_tlane_on && g_waveform_h < 120.0f) g_waveform_h = 120.0f;   /* 2.2.2: room for the lane at once */
+                }
+            }
             text_end = cgx;
         }
         float text_w = text_end - x - 14;
@@ -1433,10 +1471,23 @@ void draw_waveform_zone(Session *s,
     float wave_y  = ruler_y + WAVE_RULER_H;
     float wave_h  = h - WAVE_HDR_H - WAVE_RULER_H;
     if (wave_h < 10) wave_h = 10;
+    /* 2.2: the clip's tempo lane at the bottom (the "Tempo" button) */
+    Rectangle tl_r = { 0, 0, 0, 0 };
+    if (g_tlane_on && cl->mc_mode != CLIP_MC_MULTI && wave_h >= 40) {
+        /* 2.2.2: also with a small waveform - the lane takes a share of it (at least 34 px), the waveform keeps the rest */
+        float th = wave_h >= 220 ? 64.0f : wave_h >= 110 ? 48.0f : wave_h * 0.5f;
+        if (th < 34.0f) th = 34.0f;
+        if (th > wave_h - 6.0f) th = wave_h - 6.0f;
+        wave_h -= th + 3;
+        tl_r = (Rectangle){ x, wave_y + wave_h + 3, w, th };
+    }
+    bool tl_shield = tl_r.width > 0 && !GfxMouseShieldGet() && GfxPointIn(GfxMouseTrue(), tl_r);
+    if (tl_shield) GfxMouseShield(true);
     g_wave_geo.x = x; g_wave_geo.ruler_y = ruler_y; g_wave_geo.w = w; g_wave_geo.wave_y = wave_y; g_wave_geo.wave_h = wave_h; g_wave_geo.valid = true;
     g_wave_geo.view0 = view0; g_wave_geo.vis = (double)visible_frames; g_wave_geo.ch = g_selected_ch; g_wave_geo.sc = g_selected_scene;
 
     if (total_frames == 0) {
+        if (tl_shield) GfxMouseShield(false);
         DrawRectangle((int)x, (int)ruler_y, (int)w, (int)(h - WAVE_HDR_H),
                       g_theme.wave_bg);
         return;
@@ -1516,7 +1567,7 @@ void draw_waveform_zone(Session *s,
     /* ===== The waveform: 1 pixel each, min/max + a solid core (RMS); with a tall panel — left and right channel ===== */
     bool stereo = wave_h >= WAVE_STEREO_MIN_H;
     int ncol = (int)w;
-    if (ncol < 1) return;
+    if (ncol < 1) { if (tl_shield) GfxMouseShield(false); return; }
     /* 1.4.14: the stem strip is on top: the waveform below does not see the mouse over it */
     Rectangle stem_r = stem_strip_rect(s, x, wave_y, w, wave_h);
     bool stem_shield = stem_r.width > 0 && !GfxMouseShieldGet() && GfxPointIn(GfxMouseTrue(), stem_r);
@@ -1694,6 +1745,8 @@ void draw_waveform_zone(Session *s,
         if (!detail_ok) detail_mode = false;
     }
 
+    g_wg = powf(10.0f, atomic_load(&cl->cgain_db) / 20.0f);           /* 2.2.2 */
+    if (!(g_wg > 0.0f)) g_wg = 1.0f;
     /* colours: the outer outline (min/max) is more transparent, the core (RMS) — solid and slightly lighter */
     Color c_out = chan_col; c_out.a = 150;
     Color c_rms = chan_col;
@@ -1744,11 +1797,12 @@ void draw_waveform_zone(Session *s,
 
     /* 1.3.14: a still view (nothing moved, nothing changed) -> the same batches again */
     static struct { const Peaks *pk; size_t ready; uint64_t eh; double q0, fpp; float off, x, w, wy, wh; int nl, st, dm, ncol;
-                    int64_t dstart; Color co; float sc; int lt; } gk, nk;
+                    int64_t dstart; Color co; float sc; int lt; float gain; } gk, nk;
     memset(&nk, 0, sizeof nk);
     nk.pk = cl->peaks; nk.ready = pready; nk.eh = ehash; nk.q0 = q0; nk.fpp = fpp; nk.off = off_px; nk.x = x; nk.w = w;
     nk.wy = wave_y; nk.wh = wave_h; nk.nl = nlanes; nk.st = stereo; nk.dm = detail_mode; nk.ncol = ncol;
     nk.dstart = detail_mode ? detail_start : 0; nk.co = chan_col; nk.sc = GfxScaleNow(); nk.lt = perf_wave_light();
+    nk.gain = g_wg;
     static bool g_have = false;
     bool same = g_have && memcmp(&gk, &nk, sizeof nk) == 0;
 
@@ -1769,6 +1823,7 @@ void draw_waveform_zone(Session *s,
                 if (en <= st) en = st + 1;
                 PeakVal v;
                 if (!session_peaks_list(cl, pk, draw_edits, st, en, &v)) continue;
+                pv_shape(&v);
                 int cx = (int)floorf(x + (float)i - off_px + 0.5f);
                 float yt = my - v.lmax * amp, yb = my - v.lmin * amp;
                 if (yb - yt < 1.0f) { float cc = (yt + yb) * 0.5f; yt = cc - 0.5f; yb = cc + 0.5f; }
@@ -1818,7 +1873,9 @@ void draw_waveform_zone(Session *s,
                 if (amp < 1.0f) amp = 1.0f;
                 float t2[2], b2[2], rt2[2], rb2[2];
                 for (int k = 0; k < 2; ++k) {
-                    const PeakVal *pv = &wcol[i + k];
+                    PeakVal pvs = wcol[i + k];
+                    pv_shape(&pvs);
+                    const PeakVal *pv = &pvs;
                     float mn, mx, rms;
                     if (!stereo) {
                         mn = pv->lmin < pv->rmin ? pv->lmin : pv->rmin;
@@ -1852,6 +1909,7 @@ void draw_waveform_zone(Session *s,
                 v = wcol[i];
             }
         }
+        pv_shape(&v);                                    /* 2.2.2: gain + the quiet parts */
         int cx = subpix ? (int)x + i : (int)floorf(x + (float)i - off_px + 0.5f);
         for (int ln = 0; ln < nlanes; ++ln) {
             float mn, mx, rms;
@@ -1905,7 +1963,7 @@ void draw_waveform_zone(Session *s,
                     else { mn = v.rmin; mx = v.rmax; }
                     float my = lane_y[ln] + lane_h * 0.5f, amp = lane_h * 0.5f - 2.0f;
                     if (amp < 1.0f) amp = 1.0f;
-                    float yt = my - mx * vg * amp, yb = my - mn * vg * amp;
+                    float yt = my - wsh(mx * vg) * amp, yb = my - wsh(mn * vg) * amp;
                     if (yb - yt >= 1.0f) DrawRectangle(cx, (int)(yt + 0.5f), 1, (int)(yb - yt + 0.5f), vc);
                 }
             }
@@ -1943,7 +2001,7 @@ void draw_waveform_zone(Session *s,
                     float my = lane_y[ln] + lane_h * 0.5f, amp = lane_h * 0.5f - 2.0f;
                     if (amp < 1.0f) amp = 1.0f;
                     /* the height: the loudest part's peak .. the sum (what the mix can reach), never past the lane */
-                    float tot = sum[q] > 1.0f ? 1.0f : sum[q];
+                    float tot = wsh(sum[q]);                    /* 2.2.2: gain + the quiet parts */
                     float h = tot * amp, acc = 0.0f;
                     for (int k = 0; k < sn; ++k) {
                         if (a[k][q] <= 0.0f) continue;
@@ -2479,7 +2537,212 @@ void draw_waveform_zone(Session *s,
 
     #undef FRAME_TO_X
     if (stem_shield) GfxMouseShield(false);
+    if (tl_shield) GfxMouseShield(false);
     draw_stem_strip(s, stem_r);                                    /* 1.4.14 */
+    if (tl_r.width > 0) draw_tempo_lane(s, g_selected_ch, g_selected_scene, tl_r, view0, (double)visible_frames);   /* 2.2 */
     draw_tool_tip();
 }
 
+
+/* ============ 2.2: the tempo line editor (the clip lane under the waveform and the master Tempo window) ============
+ * Points (x, BPM) joined by straight lines. Click on empty space = a new point (drag it right away); drag a point =
+ * move it (between its neighbours; Shift = no snapping, finer BPM); right click / double click on a point = delete it;
+ * wheel over a point = +-1 BPM (Shift: 0.1). x0..x1 = what the rectangle shows; snap = the step x snaps to (0 = none).
+ * flat = the value drawn when there are no points. Returns true when the points changed. */
+static int    g_tg_id = 0, g_tg_drag = -1;
+static double g_tg_click_t = -10.0;
+static int    g_tg_click_i = -1;
+
+static float tg_round(float v, bool fine) { return fine ? roundf(v * 10.0f) / 10.0f : roundf(v * 2.0f) / 2.0f; }
+
+bool tempo_graph(int id, Rectangle r, TPt *p, int *n, int max, double x0, double x1, double snap, double anchor,
+                 float flat, double now_x, bool enabled, void (*xfmt)(double x, char *out, size_t sz))
+{
+    bool changed = false;
+    if (r.width < 20 || r.height < 16 || !(x1 > x0)) return false;
+    /* the value range: the points + flat, at least 20 BPM, in steps of 10 */
+    float lo = flat > 0 ? flat : 120.0f, hi = lo;
+    for (int i = 0; i < *n; ++i) { if (p[i].bpm < lo) lo = p[i].bpm; if (p[i].bpm > hi) hi = p[i].bpm; }
+    static float s_lo[4], s_hi[4];                    /* while dragging the range stays (the point does not run away) */
+    int slot = id & 3;
+    if (g_tg_drag >= 0 && g_tg_id == id) { lo = s_lo[slot]; hi = s_hi[slot]; }
+    else {
+        lo = floorf((lo - 8.0f) / 10.0f) * 10.0f; hi = ceilf((hi + 8.0f) / 10.0f) * 10.0f;
+        if (hi - lo < 20.0f) { float c = (lo + hi) * 0.5f; lo = c - 10.0f; hi = c + 10.0f; }
+        if (lo < BPM_MIN) lo = BPM_MIN;
+        if (hi > BPM_MAX) hi = BPM_MAX;
+        s_lo[slot] = lo; s_hi[slot] = hi;
+    }
+    #define TGX(xv) (r.x + (float)(((xv) - x0) / (x1 - x0)) * r.width)
+    #define TGY(bv) (r.y + r.height - 3.0f - ((bv) - lo) / (hi - lo) * (r.height - 6.0f))
+    { Color bgc = g_theme.wave_bg; bgc.r = (unsigned char)(bgc.r < 249 ? bgc.r + 6 : 255); bgc.g = (unsigned char)(bgc.g < 249 ? bgc.g + 6 : 255); bgc.b = (unsigned char)(bgc.b < 249 ? bgc.b + 6 : 255); DrawRectangleRec(r, bgc); }
+    for (float g = lo; g <= hi + 0.01f; g += 10.0f) {       /* lines every 10 BPM */
+        float gy = TGY(g);
+        DrawLine((int)r.x, (int)gy, (int)(r.x + r.width), (int)gy, g_theme.grid_line);
+        float pxs = (r.height - 6.0f) * 10.0f / (hi - lo);       /* pixels between two lines */
+        int every = pxs >= 24.0f ? 1 : pxs >= 12.0f ? 2 : 4;
+        if (((int)lroundf((g - lo) / 10.0f)) % every == 0) {
+            char gl[16]; snprintf(gl, sizeof gl, "%.0f", (double)g);
+            float ly = gy - 11.0f;
+            if (ly < r.y + 1) ly = r.y + 1;
+            ui_text(gl, (int)(r.x + r.width - ui_text_w(gl, 10) - 3), (int)ly, 10, g_theme.text_dim);
+        }
+    }
+    Color lc = (Color){ 255, 170, 60, 255 };                /* the line: orange (the tempo colour of the top bar) */
+    BeginScissorMode((int)r.x, (int)r.y, (int)r.width, (int)r.height);
+    if (*n == 0) {
+        float fy = TGY(flat > 0 ? flat : 120.0f);
+        for (float xx = r.x; xx < r.x + r.width; xx += 10.0f) DrawLine((int)xx, (int)fy, (int)(xx + 5), (int)fy, (Color){ lc.r, lc.g, lc.b, 110 });
+    } else {
+        float px = r.x, py = TGY(p[0].bpm);
+        for (int i = 0; i < *n; ++i) {
+            float qx = TGX(p[i].x), qy = TGY(p[i].bpm);
+            DrawLineEx((Vector2){ px, py }, (Vector2){ qx, qy }, 2.0f, lc);
+            px = qx; py = qy;
+        }
+        DrawLineEx((Vector2){ px, py }, (Vector2){ r.x + r.width, py }, 2.0f, lc);
+        for (int i = 0; i < *n; ++i) {
+            Vector2 c = { TGX(p[i].x), TGY(p[i].bpm) };
+            DrawCircleV(c, (g_tg_drag == i && g_tg_id == id) ? 5.5f : 4.0f, lc);
+            DrawCircleV(c, 2.0f, g_theme.wave_bg);
+        }
+    }
+    if (now_x >= x0 && now_x <= x1) {                       /* where it plays now */
+        float nx = TGX(now_x);
+        DrawLine((int)nx, (int)r.y, (int)nx, (int)(r.y + r.height), g_theme.selection);
+    }
+    EndScissorMode();
+    DrawRectangleLinesEx(r, 1, g_theme.grid_line);
+
+    Vector2 m = GetMousePosition();
+    bool in = enabled && CheckCollisionPointRec(m, r);
+    bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    double mx = x0 + (double)((m.x - r.x) / r.width) * (x1 - x0);
+    float mb = lo + (r.y + r.height - 3.0f - m.y) / (r.height - 6.0f) * (hi - lo);
+    if (!shift && snap > 0) mx = anchor + round((mx - anchor) / snap) * snap;
+    if (mb < BPM_MIN) mb = BPM_MIN;
+    if (mb > BPM_MAX) mb = BPM_MAX;
+    mb = tg_round(mb, shift);
+    int hov = -1;
+    for (int i = 0; i < *n; ++i)
+        if (fabsf(m.x - TGX(p[i].x)) < 7.0f && fabsf(m.y - TGY(p[i].bpm)) < 7.0f) { hov = i; break; }
+
+    if (g_tg_drag >= 0 && g_tg_id == id) {                  /* dragging a point */
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) || g_tg_drag >= *n) g_tg_drag = -1;
+        else {
+            int i = g_tg_drag;
+            double lx = i > 0 ? p[i - 1].x + 1e-6 : -1e18, hx = i + 1 < *n ? p[i + 1].x - 1e-6 : 1e18;
+            double nx = mx < lx ? lx : mx > hx ? hx : mx;
+            if (nx < x0 - (x1 - x0)) nx = x0;
+            if (nx != p[i].x || mb != p[i].bpm) { p[i].x = nx; p[i].bpm = mb; changed = true; }
+            SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        }
+    } else if (in) {
+        if (hov >= 0) SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        else SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            double now = GetTime();
+            if (hov >= 0 && g_tg_click_i == hov && now - g_tg_click_t < 0.35) {      /* double click: delete */
+                for (int k = hov; k + 1 < *n; ++k) p[k] = p[k + 1];
+                --*n; changed = true; g_tg_click_t = -10.0; g_tg_click_i = -1;
+            } else if (hov >= 0) {
+                g_tg_id = id; g_tg_drag = hov; g_tg_click_t = now; g_tg_click_i = hov;
+            } else if (*n < max) {                          /* a new point, kept in order */
+                int k = 0;
+                while (k < *n && p[k].x < mx) ++k;
+                if (k < *n && fabs(p[k].x - mx) < 1e-6) mx += (x1 - x0) * 1e-4;
+                for (int j = *n; j > k; --j) p[j] = p[j - 1];
+                p[k].x = mx; p[k].bpm = mb; ++*n;
+                g_tg_id = id; g_tg_drag = k; g_tg_click_t = now; g_tg_click_i = k;
+                changed = true;
+            }
+        } else if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && hov >= 0) {
+            for (int k = hov; k + 1 < *n; ++k) p[k] = p[k + 1];
+            --*n; changed = true;
+        }
+        float wh = GetMouseWheelMove();
+        if (wh != 0.0f && hov >= 0) {
+            float nb = p[hov].bpm + (wh > 0 ? 1.0f : -1.0f) * (shift ? 0.1f : 1.0f);
+            if (nb < BPM_MIN) nb = BPM_MIN;
+            if (nb > BPM_MAX) nb = BPM_MAX;
+            p[hov].bpm = nb; changed = true;
+        }
+    }
+    /* the value under the mouse / of the point */
+    if (in || (g_tg_drag >= 0 && g_tg_id == id)) {
+        int sh = (g_tg_drag >= 0 && g_tg_id == id) ? g_tg_drag : hov;
+        double xv = sh >= 0 && sh < *n ? p[sh].x : mx;
+        float bv = sh >= 0 && sh < *n ? p[sh].bpm : mb;
+        char xs[48] = "", lb[96];
+        if (xfmt) xfmt(xv, xs, sizeof xs);
+        snprintf(lb, sizeof lb, "%s%s%.2f BPM", xs, xs[0] ? "  " : "", (double)bv);
+        int tw = ui_text_w(lb, 11);
+        float tx = m.x + 12, ty = m.y - 18;
+        if (tx + tw + 8 > r.x + r.width) tx = m.x - tw - 16;
+        if (ty < r.y) ty = r.y + 2;
+        DrawRectangleRounded((Rectangle){ tx - 4, ty - 2, (float)tw + 8, 16 }, 4.0f, (Color){ 0, 0, 0, 180 });
+        ui_text(lb, (int)tx, (int)ty, 11, (Color){ 255, 220, 170, 255 });
+    }
+    #undef TGX
+    #undef TGY
+    return changed;
+}
+
+/* ===== 2.2: the clip's tempo lane (under the waveform) ===== */
+bool g_tlane_on = false;                                   /* shown by the "Tempo" button in the waveform header */
+
+static Session *g_tl_s;
+static void tl_xfmt(double x, char *out, size_t sz)
+{
+    double sr = g_tl_s && g_tl_s->sample_rate > 0 ? g_tl_s->sample_rate : 48000.0;
+    double t = x / sr;
+    if (t < 0) t = 0;
+    snprintf(out, sz, "%d:%05.2f", (int)(t / 60.0), fmod(t, 60.0));
+}
+
+void draw_tempo_lane(Session *s, int ch, int sc, Rectangle r, double view0, double vis)
+{
+    Clip *cl = &s->channels[ch].clips[sc];
+    static TPt pts[TEMPO_AUTO_MAX];
+    int n = session_clip_get_tempo_auto(s, ch, sc, pts, TEMPO_AUTO_MAX);
+    float flat = session_get_clip_warp(s, ch, sc) ? session_get_tempo(s) : session_clip_bpm_orig(s, ch, sc);
+    if (flat <= 0.0f) flat = session_get_tempo(s);
+    double anchor = 0, beat = 0;
+    double fpp = vis / (r.width > 1 ? r.width : 1);
+    double step = ed_grid(s, ch, sc, fpp, &anchor, &beat);
+    g_tl_s = s;
+    bool en = !g_ctx_open && !g_ti_active && !g_audio_dlg_open && g_em_kind == EM_NONE;
+    /* the label on the left */
+    Rectangle gr = { r.x + 64, r.y, r.width - 64, r.height };
+    DrawRectangle((int)r.x, (int)r.y, 64, (int)r.height, g_theme.panel_bg);
+    ui_text("Tempo", (int)r.x + 8, (int)r.y + 4, 12, (Color){ 255, 170, 60, 255 });
+    float cur = n > 0 ? session_clip_tempo_at(cl, (double)atomic_load(&cl->position)) : 0.0f;
+    if (n > 0) { char cb[24]; snprintf(cb, sizeof cb, "%.1f", (double)cur); ui_text(cb, (int)r.x + 8, (int)r.y + 20, 12, g_theme.text); }
+    if (n > 0 && r.height >= 40) {
+        Rectangle xb = { r.x + 6, r.y + r.height - 18, 52, 15 };
+        bool hv = en && CheckCollisionPointRec(GetMousePosition(), xb);
+        DrawRectangleRounded(xb, 4.0f, hv ? g_theme.cell_hover : g_theme.panel_bg2);
+        ui_text("Clear", (int)xb.x + 12, (int)xb.y + 1, 11, g_theme.text_dim);
+        if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            session_clip_set_tempo_auto(s, ch, sc, NULL, 0);
+            ui_flash_message("The clip's tempo line is removed - it follows the master tempo again");
+            return;
+        }
+    }
+    int n0 = n;
+    /* view0 .. view0 + vis of the waveform == gr (same x scale; the label covers the first 64 px) */
+    double x0 = view0 + vis * 64.0 / (double)r.width, x1 = view0 + vis;
+    if (tempo_graph(100, gr, pts, &n, TEMPO_AUTO_MAX, x0, x1, step, anchor, flat, (double)atomic_load(&cl->position), en, tl_xfmt)) {
+        session_clip_set_tempo_auto(s, ch, sc, pts, n);
+        if (n0 == 0 && n > 0) {
+            if (session_clip_bpm_orig(s, ch, sc) <= 0.0f)
+                ui_flash_message("The clip's own tempo is not known yet - set it in the BPM field, then the line works");
+            else if (!session_get_clip_warp(s, ch, sc)) {
+                session_set_clip_warp(s, ch, sc, true);
+                ui_flash_message("WARP is on: the clip now plays at its tempo line (without changing the pitch)");
+            }
+        }
+    }
+    if (n == 0 && r.height >= 30)
+        ui_text("Click to add a tempo point. Drag = move, right click = delete, wheel = +-1 BPM.", (int)gr.x + 10, (int)(r.y + 4), 11, g_theme.text_dim);
+}

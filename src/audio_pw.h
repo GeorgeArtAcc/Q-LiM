@@ -63,9 +63,12 @@ void pwb_get_status(PwbStatus *st);
  * The routing (Routing in the program) = the links in the graph, in both directions:
  *   a change in the program -> links are made/removed; a link made/removed in Patchance -> the routing changes.
  * Channel mask: bit 0/1 = Master In L/R, bit 2+k = input k of the card. Master mask: bit k = input k of the card. */
-typedef void (*PwbChannelsFn)(float *const *outs, int nouts, uint32_t frames, void *user);   /* outs[k] may be NULL */
+/* 2.2: ins = the channels' inputs "In L/R" (ins[2c], ins[2c+1]; NULL = nothing linked there) */
+typedef void (*PwbChannelsFn)(float *const *outs, int nouts, const float *const *ins, int nins, uint32_t frames, void *user);   /* outs[k] may be NULL */
 typedef void (*PwbMasterFn)(const float *in_l, const float *in_r, float *out_l, float *out_r, uint32_t frames, void *user);
 typedef struct { uint64_t l, r; } PwbRoute;
+/* 2.2: a channel's inputs: bit k = port k of the system's input -> In L / In R; linked only while active (armed) */
+typedef struct { uint64_t l, r; bool active; } PwbInRoute;
 
 /* true = this libpipewire supports graph mode (pw_filter) */
 bool pwb_graph_supported(void);
@@ -77,7 +80,7 @@ bool pwb_graph_is_open(void);
 /* Called often from the main thread (every frame). Passes the current channels/names/routes; if someone in the graph
  * connected/disconnected one of our ports, routes/master change and it returns 1. 0 = nothing from outside; -1 = the graph is not open. */
 /* quiet = nothing is playing (then the channels' node may be recreated because of a new name) */
-int  pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, bool quiet);
+int  pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, PwbInRoute *ins, bool quiet);
 /* how many inputs the card has right now (may change if the card switches profile); 0 = unknown */
 int  pwb_graph_hw_ports(void);
 

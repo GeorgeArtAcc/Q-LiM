@@ -231,6 +231,25 @@ static char g_pending_path[PATH_MAX];      /* step 36l: a project opened from th
 static Pending g_pending = PENDING_NONE;
 static bool    g_quit_now = false;
 
+/* 2.2: pastes the copied clip into (ch, sc) as a linked copy of the clip it was copied from */
+static void paste_linked(Session *session, int ch, int sc)
+{
+    int sch, ssc;
+    if (!ui_clipboard_link_source(session, &sch, &ssc)) { ui_flash_message("Copy an audio clip first (Ctrl+C), then Ctrl+Shift+V pastes a linked copy"); return; }
+    if (sch == ch && ssc == sc) { ui_flash_message("That is the clip itself - choose another cell"); return; }
+    Clip *src = &session->channels[sch].clips[ssc];
+    char path[1024], name[NAME_LEN];
+    snprintf(path, sizeof path, "%s", src->path);
+    snprintf(name, sizeof name, "%s", src->name);
+    session_load_mc_next(src->mc_mode, atomic_load(&src->mc_out), src->mc_orig ? src->mc_orig : "");
+    if (session_set_clip(session, ch, sc, path) != 0) { ui_flash_message("Cannot paste here"); return; }
+    if (name[0]) session_rename_clip(session, ch, sc, name);
+    if (session_link_clips(session, sch, ssc, ch, sc) != 0) { ui_flash_message("Pasted (could not link)"); return; }
+    char m[96];
+    snprintf(m, sizeof m, "Linked copy pasted (%d copies) - a change in one changes all of them", session_clip_link_count(session, ch, sc));
+    ui_flash_message(m);
+}
+
 static void project_display_name(char *out, size_t size)
 {
     const char *p = project_has_current() ? project_get_current_path() : "";
@@ -1045,6 +1064,7 @@ int main(int argc, char **argv)
                         } else if (!atomic_load(&cl->is_note)) {
                             ui_clipboard_copy_clip(cl->path, cl->name); ui_clipboard_set_mc(cl->mc_mode, atomic_load(&cl->mc_out), cl->mc_orig ? cl->mc_orig : "");
                             { char *et_ = session_clip_edits_text(session, sel_ch, sel_sc); ui_clipboard_set_edits(et_); free(et_); }
+                            ui_clipboard_set_source(sel_ch, sel_sc);            /* 2.2: for Ctrl+Shift+V (linked copy) */
                         } else {
                             ui_clipboard_copy_clip("", cl->name);
                         }
@@ -1073,6 +1093,13 @@ int main(int argc, char **argv)
                         ui_flash_message("Cut");
                     }
                 }
+            }
+
+            // 2.2: Ctrl+Shift+V = paste as a linked copy
+            if (mod_ctrl && mod_shift && IsKeyPressed(KEY_V)) {
+                int sel_ch = -1, sel_sc = -1;
+                ui_get_selection(&sel_ch, &sel_sc);
+                if (sel_ch >= 0 && sel_sc >= 0) paste_linked(session, sel_ch, sel_sc);
             }
 
             // Ctrl+V (step 36k: a copied part + the mouse over the waveform -> pastes it there)
@@ -1165,6 +1192,7 @@ int main(int argc, char **argv)
         session_poll_bpm(session);                 // the finished tempo detections from the background thread
         session_queue_tick(session);               // the queue: prepares the next one / cleans up
         session_quant_tick(session);               // 1.1: quantized launch - finishes what the audio thread did
+        session_link_sync(session);                // 2.2: a change in a linked copy goes to the others
         {   /* 1.4.8: the notes of the controller buttons / pad box do not play the instruments either */
             unsigned nm[4];
             midimap_note_mask(nm);
@@ -1374,6 +1402,7 @@ int main(int argc, char **argv)
                         } else if (!atomic_load(&cl->is_note)) {
                             ui_clipboard_copy_clip(cl->path, cl->name); ui_clipboard_set_mc(cl->mc_mode, atomic_load(&cl->mc_out), cl->mc_orig ? cl->mc_orig : "");
                             { char *et_ = session_clip_edits_text(session, act.ch, act.scene); ui_clipboard_set_edits(et_); free(et_); }
+                            ui_clipboard_set_source(act.ch, act.scene);         /* 2.2 */
                         } else {
                             ui_clipboard_copy_clip("", cl->name);
                         }
@@ -1404,6 +1433,11 @@ int main(int argc, char **argv)
                         }
                     }
                 }
+                break;
+            }
+
+            case UI_ACTION_PASTE_LINKED: {                          /* 2.2 */
+                if (act.ch >= 0 && act.scene >= 0) paste_linked(session, act.ch, act.scene);
                 break;
             }
 
@@ -1474,6 +1508,8 @@ int main(int argc, char **argv)
              * fewer for a while after a sound dropout. Moving the mouse or pressing a key = full speed at once. */
             bool busy = session_any_playing(session) || atomic_load(&session->rec_active) > 0 ||
                         atomic_load(&session->ql_pending) > 0;
+            /* 2.1: an armed channel's meter moves with the input (also while nothing plays) -> full frame rate */
+            for (int c = 0; !busy && c < session->channel_count; ++c) busy = session_is_armed(session, c);
             perf_frame(busy, qplug_editors_open() > 0);
         }
         EndDrawing();

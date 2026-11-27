@@ -63,7 +63,11 @@ struct Port {
     std::string      name;                    // the full name when it was opened
     std::string      base;                    // the device (without the numbers the system adds)
     std::atomic<int> uses{ MIDI_USE_PLAY | MIDI_USE_CONTROL };
+    int              tag = 0;                 // 2.1: midi_tag_of(base) - which device a note came from
 };
+// 2.1: device names -> small numbers (1..), only ever added: a channel can keep the number of a device
+// that is not plugged in now, and it is right again when the device comes back.
+std::vector<std::string> g_tags;
 std::vector<Port *> g_open;
 // remembered (midi.conf) but not plugged in now: base name + uses
 struct Want { std::string base; int uses; };
@@ -97,8 +101,7 @@ void rt_callback(double, std::vector<unsigned char> *msg, void *ud)
     /* 1.2: every channel message also goes to the instruments (the audio thread gives it to the armed channel).
      * 1.4.6: an input only for playing ("Play" without "Control") is never stopped by the pad bindings. */
     if ((uses & MIDI_USE_PLAY) && s0 >= 0x80 && s0 < 0xF0) {
-        if (uses & MIDI_USE_CONTROL) midiq_push(MIDIQ_HW, s0, m1, m2);
-        else                         midiq_push_free(MIDIQ_HW, s0, m1, m2);
+        midiq_push_dev(MIDIQ_HW, p ? p->tag : 0, !(uses & MIDI_USE_CONTROL), s0, m1, m2);
     }
     if ((uses & MIDI_USE_CONTROL) && msg->size() >= 3) {
         unsigned char kind = s0 & 0xF0, ch = s0 & 0x0F, d1 = m1 & 0x7F, d2 = m2 & 0x7F;
@@ -194,6 +197,7 @@ int open_full(int index, const std::string &full, int uses)
     Port *p = new Port();
     p->name = full;
     p->base = base_name(full);
+    p->tag = midi_tag_of(p->base.c_str());
     p->uses.store(uses ? uses : (MIDI_USE_PLAY | MIDI_USE_CONTROL));
     try {
         p->in = new RtMidiIn(RtMidi::UNSPECIFIED, "Q-LiM");
@@ -331,6 +335,17 @@ void midi_set_port_uses(int index, int uses)
 }
 
 int midi_open_count(void) { return (int)g_open.size(); }
+const char *midi_open_base(int k) { return k >= 0 && k < (int)g_open.size() ? g_open[(size_t)k]->base.c_str() : ""; }
+
+int midi_tag_of(const char *name)
+{
+    if (!name || !*name) return 0;
+    std::string b = base_name(name);
+    for (size_t i = 0; i < g_tags.size(); ++i) if (g_tags[i] == b) return (int)i + 1;
+    if (g_tags.size() >= 250) return 0;
+    g_tags.push_back(b);
+    return (int)g_tags.size();
+}
 
 int         midi_missing_count(void) { return (int)g_missing.size(); }
 const char *midi_missing_name(int i) { return i >= 0 && i < (int)g_missing.size() ? g_missing[(size_t)i].base.c_str() : "?"; }

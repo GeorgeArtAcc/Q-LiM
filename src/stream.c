@@ -47,6 +47,7 @@ struct ClipStream {
     size_t         c_ring_got;  /* audio thread: frames from the ring since the start */
     atomic_int     in_read;     /* the audio thread is inside stream_read */
     atomic_int     resizing;    /* the UI is replacing the buffers -> the audio thread returns silence */
+    atomic_bool    hold;        /* 2.2: linked clips: silent and standing still until all of them have their audio */
     double         idle_since;  /* UI: since when it has not been playing (for freeing the buffer); 0 = playing / unknown */
 
     float         *ring;        /* ring_frames * 2 */
@@ -785,8 +786,26 @@ static size_t stream_read_impl(ClipStream *s, float *out, size_t n)
     return got;
 }
 
+/* 2.2: linked clips start / jump together: each one waits (silent, not moving) until all of them are ready */
+void stream_hold(ClipStream *s, bool on) { if (s) atomic_store_explicit(&s->hold, on, memory_order_release); }
+bool stream_ready(const ClipStream *cs)
+{
+    ClipStream *s = (ClipStream *)cs;
+    if (!s) return true;
+    unsigned e = atomic_load_explicit(&s->req_epoch, memory_order_acquire);
+    if (atomic_load_explicit(&s->req_pre, memory_order_relaxed) > 0) return true;     /* from the preroll in RAM */
+    if (atomic_load_explicit(&s->eof_epoch, memory_order_acquire) == e) return true;
+    if (atomic_load_explicit(&s->ring_epoch, memory_order_acquire) != e) return false;
+    size_t wr = atomic_load_explicit(&s->wr, memory_order_acquire), fl = atomic_load_explicit(&s->flush_wr, memory_order_relaxed);
+    return wr >= fl + 4096;
+}
+
 size_t stream_read(ClipStream *s, float *out, size_t n)
 {
+    if (atomic_load_explicit(&s->hold, memory_order_acquire)) {     /* 2.2 */
+        memset(out, 0, n * (size_t)s->nch * sizeof(float));
+        return 0;
+    }
     /* Dekker handshake with retier(): either the audio thread sees resizing and stays silent, or retier waits for us to leave */
     atomic_store(&s->in_read, 1);
     if (atomic_load(&s->resizing)) {

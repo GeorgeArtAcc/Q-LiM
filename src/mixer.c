@@ -423,7 +423,7 @@ static void queue_launch(Session *s, unsigned n)
         atomic_store(&a->xf_dir, -1);
         atomic_store(&b->ended, false);
         b->q_launch = true;
-        atomic_store(&b->playing, true);
+        atomic_store(&b->playing, true); atomic_store(&b->tr_out, false);
         atomic_store(&s->q_launched, nx + 1);
         return;
     }
@@ -444,7 +444,7 @@ static void queue_launch(Session *s, unsigned n)
     b->start_offset = (unsigned)rem;
     atomic_store(&b->ended, false);
     b->q_launch = true;                         /* seamless continuation -> no fade-in at the start */
-    atomic_store(&b->playing, true);
+    atomic_store(&b->playing, true); atomic_store(&b->tr_out, false);
     atomic_store(&s->q_launched, nx + 1);
 }
 
@@ -486,7 +486,7 @@ static void ql_process(Session *s, unsigned n)
                 cl->start_offset = off;
                 cl->q_launch = false;
                 atomic_store(&cl->ended, false);
-                atomic_store(&cl->playing, true);
+                atomic_store(&cl->playing, true); atomic_store(&cl->tr_out, false);
             } else if (st == 2) {
                 ql_audio_stop(cl);
             } else if (st == 3 && atomic_load(&cl->is_midi)) {  /* 1.3: a MIDI clip restarts exactly here */
@@ -503,6 +503,7 @@ static void ql_process(Session *s, unsigned n)
 static void transport_advance(Session *s, unsigned n)
 {
     if (atomic_exchange(&s->tp_reset, false)) { atomic_store(&s->tp_running, false); atomic_store(&s->tp_beats, 0.0); }
+    session_tempo_auto_tick(s);                         /* 2.2: the master tempo line (nothing to do when it is off) */
     bool any = false, paused = false;
     for (int c = 0; c < s->channel_count && !any; ++c)
         for (int sc = 0; sc < s->scene_count; ++sc) {
@@ -721,7 +722,7 @@ static inline float clip1(float v)
  * note-off goes to the SAME channel even if another channel was selected meanwhile (no hanging notes). */
 static QMidiEv s_chev[MAX_CHANNELS][QMIDI_MAX];
 static int     s_chn[MAX_CHANNELS];
-static signed char s_held[16][128];              /* channel + 1 that got the note-on, 0 = not held */
+static uint64_t s_held[16][128];                 /* 2.1: the channels (bits) that got the note-on, 0 = not held */
 
 static void ch_ev_at(int c, unsigned frame, const unsigned char *m)
 {
@@ -829,7 +830,8 @@ static void midi_route(Session *s)
     if (atomic_exchange(&s->midi_panic, false)) {         /* all notes off + pedal up, on every channel */
         for (int mc = 0; mc < 16; ++mc)                    /* first a real note-off for every held note (some plugins ignore CC 123) */
             for (int k = 0; k < 128; ++k)
-                if (s_held[mc][k]) { unsigned char o[3] = { (unsigned char)(0x80 | mc), (unsigned char)k, 0 }; ch_ev(s_held[mc][k] - 1, o); }
+                for (int c = 0; c < nch && s_held[mc][k]; ++c)
+                    if ((s_held[mc][k] >> c) & 1u) { unsigned char o[3] = { (unsigned char)(0x80 | mc), (unsigned char)k, 0 }; ch_ev(c, o); }
         for (int c = 0; c < nch; ++c)
             for (int mc = 0; mc < 16; ++mc) {
                 unsigned char a[3] = { (unsigned char)(0xB0 | mc), 64, 0 }, b[3] = { (unsigned char)(0xB0 | mc), 123, 0 };
@@ -843,37 +845,61 @@ static void midi_route(Session *s)
             }
         return;                     /* new notes wait for the next block: "all notes off" must not cut them (VST3 order) */
     }
-    unsigned char raw[512][4];
+    unsigned char raw[512][5];
     int n = midiq_pop(raw, 512);
     if (n <= 0) return;
     int armed = atomic_load(&s->midi_target);
     if (armed >= nch) armed = -1;
     bool block = atomic_load(&s->midi_block);
+    /* 2.1: channels with their own MIDI input (Routing > Inputs) hear their device always; the others (mode 0)
+     * as before: only the selected / armed instrument channel. A note from a device that a channel listens to does
+     * not also go to the selected channel (one keyboard = one instrument). */
+    int nown = 0, own[MAX_CHANNELS], omode[MAX_CHANNELS], otag[MAX_CHANNELS], ochan[MAX_CHANNELS];
+    for (int c = 0; c < nch; ++c) {
+        int md = atomic_load_explicit(&s->channels[c].midi_in_mode, memory_order_relaxed);
+        if (md == 0) continue;
+        own[nown] = c; omode[nown] = md;
+        otag[nown] = atomic_load_explicit(&s->channels[c].midi_in_tag, memory_order_relaxed);
+        ochan[nown] = atomic_load_explicit(&s->channels[c].midi_in_chan, memory_order_relaxed);
+        ++nown;
+    }
+    bool armed_follows = armed >= 0 && atomic_load_explicit(&s->channels[armed].midi_in_mode, memory_order_relaxed) == 0;
     for (int i = 0; i < n; ++i) {
         unsigned char *m = raw[i];
         unsigned st = m[0] & 0xF0, mc = m[0] & 0x0F, key = m[1] & 0x7F;
         bool free_in = (m[3] & 0x80) != 0;              /* 1.4.6: an input only for playing (not bound to pads) */
         int direct = (m[3] & 0x7F) ? (m[3] & 0x7F) - 1 : -1;   /* 1.3: the editor's preview goes to its own channel */
+        int tag = m[4];
         if (direct >= nch) continue;
-        int tgt = direct >= 0 ? direct : armed;
+        /* the channels this message goes to */
+        uint64_t to = 0;
+        if (direct >= 0) to = 1ull << direct;
+        else {
+            for (int k = 0; k < nown; ++k) {
+                if (ochan[k] && ochan[k] - 1 != (int)mc) continue;
+                if (omode[k] == 2 && (tag == 0 || otag[k] != tag)) continue;
+                if (omode[k] == 1 && tag == 0) continue;        /* the computer keyboard follows the selection */
+                to |= 1ull << own[k];
+            }
+            if (!to && armed_follows) to = 1ull << armed;
+        }
         if (st == 0x90 && m[2] > 0) {
             bool bound = direct < 0 && !free_in && ((atomic_load_explicit(&s->midi_bound[key >> 5], memory_order_relaxed) >> (key & 31)) & 1u);
-            if (bound || (block && direct < 0 && !free_in) || tgt < 0) continue;   /* a pad bound to a clip/button does not play notes */
-            if (s_held[mc][key] && s_held[mc][key] - 1 != tgt) {   /* still sounding on another channel: end it there */
-                unsigned char off[3] = { (unsigned char)(0x80 | mc), (unsigned char)key, 0 };
-                ch_ev(s_held[mc][key] - 1, off);
-            }
-            s_held[mc][key] = (signed char)(tgt + 1);
-            ch_ev(tgt, m);
+            if (bound || (block && direct < 0 && !free_in) || !to) continue;   /* a pad bound to a clip/button does not play notes */
+            uint64_t old = s_held[mc][key] & ~to;           /* still sounding on other channels: end it there */
+            for (int c = 0; c < nch && old; ++c)
+                if ((old >> c) & 1u) { unsigned char off[3] = { (unsigned char)(0x80 | mc), (unsigned char)key, 0 }; ch_ev(c, off); }
+            s_held[mc][key] = to;
+            for (int c = 0; c < nch; ++c) if ((to >> c) & 1u) ch_ev(c, m);
         } else if (st == 0x80 || st == 0x90) {
-            int c = s_held[mc][key] - 1;
+            uint64_t h = s_held[mc][key];
             s_held[mc][key] = 0;
-            if (c >= 0 && c < nch) ch_ev(c, m);
-        } else if (tgt >= 0) {
+            for (int c = 0; c < nch; ++c) if ((h >> c) & 1u) ch_ev(c, m);
+        } else if (to) {
             if (st == 0xB0 && (key == 123 || key == 120)) {        /* "all notes off" from the keyboard: forget the held ones */
-                for (int k = 0; k < 128; ++k) if (s_held[mc][k] - 1 == tgt) s_held[mc][k] = 0;
+                for (int k = 0; k < 128; ++k) s_held[mc][k] &= ~to;
             }
-            ch_ev(tgt, m);                                         /* CC (pedal, mod wheel), pitch bend, aftertouch... */
+            for (int c = 0; c < nch; ++c) if ((to >> c) & 1u) ch_ev(c, m);   /* CC (pedal, mod wheel), pitch bend, aftertouch... */
         }
     }
 }
@@ -892,11 +918,35 @@ void mixer_set_input(const float *in, int in_ch, unsigned long frames)
     s_in_off = 0;
 }
 
+static const float *const *s_gin = NULL;          /* 2.2: the channels' own inputs (graph mode) */
+static int          s_gin_n = 0;
+static unsigned     s_gin_frames = 0;
+void mixer_set_channel_inputs(const float *const *ins, int nins, unsigned long frames)
+{
+    s_gin = nins > 0 ? ins : NULL;
+    s_gin_n = nins;
+    s_gin_frames = (unsigned)frames;
+}
+
 /* input k of frame i of the current sub-block (0 if there is no such input) */
 static inline float in_at(unsigned i, int k)
 {
     if (!s_in || k < 0 || k >= s_in_ch || s_in_off + i >= s_in_frames) return 0.0f;
     return s_in[(size_t)(s_in_off + i) * (size_t)s_in_ch + (size_t)k];
+}
+
+/* 2.2: what channel c hears at frame i of the sub-block: its own inputs (graph mode) or the chosen card inputs */
+static inline void chan_in(int c, int first, bool stereo, unsigned i, float *l, float *r)
+{
+    if (s_gin) {
+        unsigned at = s_in_off + i;
+        const float *a = 2 * c < s_gin_n ? s_gin[2 * c] : NULL, *b = 2 * c + 1 < s_gin_n ? s_gin[2 * c + 1] : NULL;
+        *l = (a && at < s_gin_frames) ? a[at] : 0.0f;
+        *r = (b && at < s_gin_frames) ? b[at] : 0.0f;
+        return;
+    }
+    *l = in_at(i, first);
+    *r = stereo ? in_at(i, first + 1) : *l;
 }
 
 static void rec_push_audio(RecSlot *r, unsigned a, unsigned b)   /* frames [a, b) of the sub-block, after the skip */
@@ -910,8 +960,8 @@ static void rec_push_audio(RecSlot *r, unsigned a, unsigned b)   /* frames [a, b
     unsigned w = atomic_load_explicit(&r->rw, memory_order_relaxed), rd = atomic_load_explicit(&r->rr, memory_order_acquire);
     for (unsigned i = a; i < b; ++i) {
         if (w - rd >= REC_RING_FRAMES) { atomic_store(&r->overflow, true); break; }
-        float l = in_at(i, r->in_first);
-        float rr = r->in_count > 1 ? in_at(i, r->in_first + 1) : l;
+        float l, rr;
+        chan_in(r->ch, r->in_first, r->in_count > 1, i, &l, &rr);
         size_t at = (size_t)(w % REC_RING_FRAMES) * 2;
         r->ring[at] = l; r->ring[at + 1] = rr;
         ++w;
@@ -992,7 +1042,7 @@ static void rec_process(Session *s, unsigned n)
                     cl->start_offset = fs < n ? fs : n - 1;
                     atomic_fetch_add(&cl->m_gen, 1);
                     atomic_store(&cl->ended, false);
-                    atomic_store(&cl->playing, true);
+                    atomic_store(&cl->playing, true); atomic_store(&cl->tr_out, false);
                 }
                 atomic_store(&r->after, (unsigned long long)(n - fs));
                 atomic_store(&r->state, REC_DONE);
@@ -1060,8 +1110,28 @@ static void render_sub(Session *s, float *out, unsigned n, int out_ch,
          * The plugins also run when there is no clip (echo/reverb tails). Without plugins - the old path, as before. */
         FxChain *fxc = atomic_load_explicit(&ch->fxchain, memory_order_acquire);
         bool plug = fxc && fxc->nactive > 0;
-        bool mon = s_in && atomic_load_explicit(&ch->armed, memory_order_relaxed) && atomic_load_explicit(&ch->monitor, memory_order_relaxed);
+        bool mon = (s_in || s_gin) && atomic_load_explicit(&ch->armed, memory_order_relaxed) && atomic_load_explicit(&ch->monitor, memory_order_relaxed);
         bool fxm = plug || mon;                         /* 1.4: the input is heard through the channel (and its plugins) */
+
+        /* 2.1: an armed channel's meter shows what comes into the input (the microphone's level), also without
+         * monitoring (with monitoring it goes through the channel and is metered there anyway) */
+        if ((s_in || s_gin) && !mon && atomic_load_explicit(&ch->armed, memory_order_relaxed)) {   /* (2.2: also graph inputs) */
+            bool inst = false;
+            if (plug) for (int k = 0; k < fxc->n; ++k) if (!fxc->byp[k] && qplug_wants_midi(fxc->p[k])) inst = true;
+            if (!inst) {
+                int f = atomic_load_explicit(&ch->rec_in_first, memory_order_relaxed);
+                bool st2 = atomic_load_explicit(&ch->rec_in_stereo, memory_order_relaxed);
+                for (unsigned i = 0; i < n; ++i) {
+                    float l, r;
+                    chan_in(c, f, st2, i, &l, &r);
+                    float al = fa(l), ar = fa(r);
+                    if (al > s_chpk_l[c]) s_chpk_l[c] = al;
+                    if (ar > s_chpk_r[c]) s_chpk_r[c] = ar;
+                    float a = al > ar ? al : ar;
+                    if (a > s_chpeak[c]) s_chpeak[c] = a;
+                }
+            }
+        }
 
         if (na == 0 && !fxm) {
             ch->sur_init = false;                       /* 1.4.19: the next sound starts with the right gains */
@@ -1357,7 +1427,8 @@ static void render_sub(Session *s, float *out, unsigned n, int out_ch,
                 int f = atomic_load_explicit(&ch->rec_in_first, memory_order_relaxed);
                 bool st2 = atomic_load_explicit(&ch->rec_in_stereo, memory_order_relaxed);
                 for (unsigned i = 0; i < n; ++i) {
-                    float l = in_at(i, f), r = st2 ? in_at(i, f + 1) : l;
+                    float l, r;
+                    chan_in(c, f, st2, i, &l, &r);
                     s_fxl[i] += l; s_fxr[i] += r;
                 }
             }

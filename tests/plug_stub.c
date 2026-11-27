@@ -9,3 +9,6 @@ int fxstate_new(void) { return 0; }
 void fxstate_append(int ref, const void *data, size_t len) { (void)ref; (void)data; (void)len; }
 void qplug_midi(QPlug *p, const QMidiEv *ev, int n) { (void)p; (void)ev; (void)n; }
 bool qplug_wants_midi(QPlug *p) { (void)p; return false; }
+
+/* 2.1: session.c asks midi.cpp for a device number (Routing > Inputs); the tests have no MIDI */
+int midi_tag_of(const char *name) { return name && *name ? 1 : 0; }

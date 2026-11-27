@@ -1,0 +1,5 @@
+GitHub-update-2.2.6 = САМО файловете, които са различни от това, което е в GitHub сега (качената там 2.0.0).
+44 файла. Качи ги в GitHub в същите папки (Add file -> Upload files, като пазиш пътя: src/..., tests/..., docs/...).
+Нищо не трябва да се трие в GitHub.
+Новият файл docs/screenshots/surround.png е снимката за съраунда в README.
+Release файловете (инсталаторите) са в GitHub Qlim/Release-2.2.6.

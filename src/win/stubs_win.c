@@ -35,9 +35,9 @@ void     pwb_input_enable(bool on) { (void)on; }
 int      pwb_input_channels(void) { return 0; }
 unsigned pwb_input_latency_frames(void) { return 0; }
 int      pwb_input_take(float *dst, uint32_t n) { (void)dst; (void)n; return 0; }
-int  pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, bool quiet)
+int  pwb_graph_sync(int nch, const char *const *names, PwbRoute *routes, PwbRoute *master, PwbInRoute *ins, bool quiet)
 {
-    (void)nch; (void)names; (void)routes; (void)master; (void)quiet;
+    (void)nch; (void)names; (void)routes; (void)master; (void)ins; (void)quiet;
     return -1;
 }
 int  pwb_graph_hw_ports(void) { return 0; }

@@ -21,5 +21,8 @@ void mixer_render_master(Session *s, const float *in_l, const float *in_r, float
 /* 1.4: the sound card's input for the NEXT mixer_render / mixer_render_channels call (same thread, same frame
  * count; interleaved, in_ch channels). in = NULL or in_ch = 0: no input (recording records silence, no monitoring). */
 void mixer_set_input(const float *in, int in_ch, unsigned long frames);
+/* 2.2: PipeWire graph mode - every channel's own inputs for the next mixer_render_channels (ins[2c] = In L of channel c,
+ * ins[2c+1] = In R; NULL = silence). (NULL, 0, 0) after the call. They take the place of the card's input. */
+void mixer_set_channel_inputs(const float *const *ins, int nins, unsigned long frames);
 
 #endif

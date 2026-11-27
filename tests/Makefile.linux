@@ -210,6 +210,13 @@ test_level: $(LEVEL_SRC) rb.o pshift.a
 	g++ $(SAN) $(patsubst %.c,%.o,$(notdir $(LEVEL_SRC))) rb.o pshift.a $(LIBS) -o $@
 	rm -f $(filter-out rb.o,$(wildcard *.o))
 
+# 2.2: tempo automation, linked copies, the channels' own inputs (graph mode)
+LINK_SRC := test_link.c $(filter-out test_tempo.c,$(TEMPO_SRC))
+test_link: $(LINK_SRC) rb.o pshift.a
+	gcc $(CFLAGS) $(SAN) -DHAVE_RUBBERBAND -I$(RB) -c $(LINK_SRC)
+	g++ $(SAN) $(patsubst %.c,%.o,$(notdir $(LINK_SRC))) rb.o pshift.a $(LIBS) -o $@
+	rm -f $(filter-out rb.o,$(wildcard *.o))
+
 # step 28: mixer graph mode (PipeWire)
 GRAPH_SRC := test_graph.c $(filter-out test_tempo.c,$(TEMPO_SRC))
 test_graph: $(GRAPH_SRC) rb.o pshift.a
@@ -299,7 +306,7 @@ fx: test_fx test_fxrace test_fxwait test_fxslow
 test_applog: test_applog.c $(SRC)/applog.c
 	gcc $(CFLAGS) $^ -lpthread -o $@
 
-test: test_bridge test_roundtrip test_collect test_sniff test_export test_stems test_transition test_surround test_mc test_outx test_pitch test_midimap test_resample test_loudness test_applog test_edit fuzz_edit test_trimrace test_cut test_level test_graph test_stretch test_bpm test_tempo test_queue test_quant test_rec test_xfade test_loop test_warpsw $(DATA)/tone.wav
+test: test_bridge test_roundtrip test_collect test_sniff test_export test_stems test_transition test_surround test_mc test_outx test_pitch test_midimap test_resample test_loudness test_applog test_edit fuzz_edit test_trimrace test_cut test_level test_graph test_stretch test_bpm test_tempo test_queue test_quant test_rec test_xfade test_loop test_warpsw test_link $(DATA)/tone.wav
 	./test_midimap
 	cd /tmp && $(CURDIR)/test_bridge $(CURDIR)/qtest_bridge.clap $(CURDIR)/qtest_gtk.lv2 | grep -E "^(FAIL|BRIDGE)"
 	sh gen_sniff.sh /tmp/qlim_sniff && ./test_sniff /tmp/qlim_sniff | grep -E "^(FAIL|SNIFF)"
@@ -333,6 +340,7 @@ test: test_bridge test_roundtrip test_collect test_sniff test_export test_stems 
 	python3 gen_sine.py $(DATA)
 	cd /tmp && $(CURDIR)/test_loop $(DATA)/sine48.wav $(DATA)/sine44.wav | grep -E "^(ok|FAIL|LOOP)"
 	cd /tmp && $(CURDIR)/test_warpsw $(DATA)/sine48.wav | grep -E "^(ok|FAIL|WARPSW)"
+	cd /tmp && $(CURDIR)/test_link $(DATA)/t_128_house.wav $(DATA)/tone.wav | grep -E "^(ok|FAIL|LINK)"
 
 # Direct PipeWire output (step 25): no sound, only checks that it runs and with what buffer.
 #   make pwcheck                                   (the default system output)
@@ -344,4 +352,4 @@ pwcheck: test_pw
 	./test_pw check $(or $(PW_OUT),-) $(or $(PW_RATE),48000) $(or $(PW_BUF),256)
 
 clean:
-	rm -f pshift.a qlim-separate test_collect test_roundtrip test_separate test_stems test_transition test_surround test_mc test_outx test_fxmidi test_sniff test_export test_pitch test_pw test_edit fuzz_edit test_trimrace test_cut test_level test_graph test_applog test_stretch test_bpm test_tempo test_queue test_quant test_rec test_xfade test_loop test_warpsw test_fx test_fxrace test_fxwait test_fxslow test_bridge qtest_bridge.clap qtest_gtk.lv2 test_inst test_instmix test_midiclip test_fxmidi fuzz_engine fuzz_project test_edge gen_odd_audio *.o
+	rm -f pshift.a qlim-separate test_collect test_roundtrip test_separate test_stems test_transition test_surround test_mc test_outx test_fxmidi test_sniff test_export test_pitch test_pw test_edit fuzz_edit test_trimrace test_cut test_level test_graph test_applog test_stretch test_bpm test_tempo test_queue test_quant test_rec test_xfade test_loop test_warpsw test_link test_fx test_fxrace test_fxwait test_fxslow test_bridge qtest_bridge.clap qtest_gtk.lv2 test_inst test_instmix test_midiclip test_fxmidi fuzz_engine fuzz_project test_edge gen_odd_audio *.o

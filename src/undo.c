@@ -155,6 +155,9 @@ typedef struct {
     int   mc, mc_out;       /* 1.4.24: how a surround file plays */
     char *mc_orig;          /* (malloc; NULL = none) */
     uint64_t mc_map[16];    /* 2.0 */
+    char *ta;               /* 2.2: the tempo line ("frame:bpm ..."; malloc; NULL = none) */
+    size_t ta_len;
+    int   link;             /* 2.2: linked copies (0 = none) */
 } SClip;
 
 typedef struct {
@@ -170,11 +173,39 @@ typedef struct {
     int   nch, nsc;
     RouteMask mrl, mrr;
     float tempo;
+    char *mta; size_t mta_len;   /* 2.2: the master tempo line (malloc; NULL = none) */
+    bool  mta_on; double mta_loop;
     SCh   ch[MAX_CHANNELS];
     SClip *clip;            /* nch * nsc */
 } Model;
 
 #define MC(m, c, sc) ((m)->clip[(size_t)(c) * (size_t)(m)->nsc + (size_t)(sc)])
+
+/* 2.2: "text text" lines that add up (sur=, tempo_line=, tempo_auto=) */
+static void add_up(char **dst, size_t *len, const char *v)
+{
+    size_t ll = strlen(v);
+    char *ne = realloc(*dst, *len + ll + 2);
+    if (!ne) return;
+    *dst = ne;
+    if (*len) (*dst)[(*len)++] = ' ';
+    memcpy(*dst + *len, v, ll);
+    *len += ll;
+    (*dst)[*len] = 0;
+}
+
+/* 2.2: puts a tempo line from the text, only if it differs (the audio thread keeps the old one otherwise) */
+static void apply_tempo_line(Session *s, int c, int sc, const char *txt)
+{
+    static TPt want[TEMPO_AUTO_MAX], cur[TEMPO_AUTO_MAX];
+    int nw = txt ? tauto_from_text(txt, want, TEMPO_AUTO_MAX) : 0;
+    int nc = c < 0 ? session_get_tempo_auto(s, cur, TEMPO_AUTO_MAX) : session_clip_get_tempo_auto(s, c, sc, cur, TEMPO_AUTO_MAX);
+    bool same = nw == nc;
+    for (int i = 0; same && i < nw; ++i) if (fabs(want[i].x - cur[i].x) > 0.002 || fabsf(want[i].bpm - cur[i].bpm) > 0.006f) same = false;
+    if (same) return;
+    if (c < 0) session_set_tempo_auto(s, want, nw);
+    else session_clip_set_tempo_auto(s, c, sc, want, nw);
+}
 
 static bool kv(const char *line, const char *key, const char **val)
 {
@@ -263,6 +294,8 @@ static bool parse_model(const char *snap, Model *m)
             else if (kv(line, "mc_orig", &v)) { free(k->mc_orig); k->mc_orig = strdup(v); }
             else if (kv(line, "clip_formants", &v)) k->fmt = atoi(v) != 0;
             else if (kv(line, "warp", &v)) k->warp = atoi(v) != 0;
+            else if (kv(line, "tempo_line", &v)) add_up(&k->ta, &k->ta_len, v);     /* 2.2 */
+            else if (kv(line, "link", &v)) k->link = atoi(v);
             else if (kv(line, "sur", &v)) {                           /* 1.4.19 (several lines add up) */
                 size_t ll = strlen(v);
                 char *ne = realloc(k->sur, k->sur_len + ll + 2);
@@ -317,6 +350,9 @@ static bool parse_model(const char *snap, Model *m)
             if (kv(line, "master_route_l", &v)) m->mrl = (RouteMask)strtoull(v, NULL, 10);
             else if (kv(line, "master_route_r", &v)) m->mrr = (RouteMask)strtoull(v, NULL, 10);
             else if (kv(line, "tempo", &v)) m->tempo = (float)atof(v);
+            else if (kv(line, "tempo_auto", &v)) add_up(&m->mta, &m->mta_len, v);  /* 2.2 */
+            else if (kv(line, "tempo_auto_on", &v)) m->mta_on = atoi(v) != 0;
+            else if (kv(line, "tempo_auto_loop", &v)) m->mta_loop = atof(v);
         }
         if (!e) break;
     }
@@ -431,6 +467,8 @@ static void apply_cell(Session *s, int c, int sc, const SClip *k)
                     fabsf(want[i].x - cur[i].x) > 0.005f || fabsf(want[i].y - cur[i].y) > 0.005f || fabsf(want[i].w - cur[i].w) > 0.005f) same = false;
             if (!same) session_clip_set_sur_points(s, c, sc, want, nw);
         }
+        apply_tempo_line(s, c, sc, k->ta);                       /* 2.2 */
+        if (cl->link_id != k->link) { cl->link_id = k->link; cl->link_sig = 0; }
     }
     session_set_clip_bind(s, c, sc, k->bind);
 }
@@ -503,6 +541,9 @@ static void apply_model(Session *s, const Model *m)
     session_master_route_set(s, 0, m->mrl);
     session_master_route_set(s, 1, m->mrr);
     if (m->tempo > 0.0f) session_set_tempo(s, m->tempo);
+    apply_tempo_line(s, -1, -1, m->mta);                         /* 2.2: the master tempo line */
+    session_set_tempo_auto_on(s, m->mta_on);
+    session_set_tempo_auto_loop(s, m->mta_loop);
 }
 
 static bool apply_snapshot(Session *s, const char *snap)
@@ -511,8 +552,9 @@ static bool apply_snapshot(Session *s, const char *snap)
     bool ok = parse_model(snap, &m);
     if (ok) apply_model(s, &m);
     if (m.clip)
-        for (size_t i = 0; i < (size_t)m.nch * (size_t)m.nsc; ++i) { free(m.clip[i].edits); free(m.clip[i].sur); free(m.clip[i].mc_orig); }
+        for (size_t i = 0; i < (size_t)m.nch * (size_t)m.nsc; ++i) { free(m.clip[i].edits); free(m.clip[i].sur); free(m.clip[i].mc_orig); free(m.clip[i].ta); }
     free(m.clip);
+    free(m.mta);
     return ok;
 }
 

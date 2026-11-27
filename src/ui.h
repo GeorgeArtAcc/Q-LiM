@@ -96,6 +96,10 @@ typedef enum {
     UI_ACTION_EXPORT_SCENE,     /* 1.4.17 */
     UI_ACTION_SURROUND,         /* 1.4.19 */
     UI_ACTION_MC_FILE,          /* 1.4.24: a surround file - how it plays */
+    UI_ACTION_PASTE_LINKED,     /* 2.2: paste as a linked copy */
+    UI_ACTION_UNLINK,           /* 2.2: handled directly in ui.c */
+    UI_ACTION_LINK_MARKED,      /* 2.2: link the marked clips (different channels) - handled in ui.c */
+    UI_ACTION_TEMPO_AUTO,       /* 2.2: the master tempo line (handled in ui.c) */
 } UiAction;
 
 typedef struct {
@@ -112,6 +116,8 @@ bool ui_context_menu_is_open(void);
 void ui_clipboard_set_mc(int mode, int out, const char *orig);   /* 1.4.24 */
 void ui_clipboard_mc_next(void);
 void ui_clipboard_copy_clip(const char *path, const char *name);
+void ui_clipboard_set_source(int ch, int scene);   /* 2.2: the copied cell (for "Paste as Linked Copy"), -1 = none */
+bool ui_clipboard_link_source(Session *s, int *ch, int *scene);   /* the copied clip is still there (same file) */
 bool ui_edit_take_delete(Session *s);   /* step 27b: Delete deletes the selected part (if any), not the clip */
 bool ui_edit_take_copy(Session *s, bool cut);   /* step 36k: Ctrl+C/X with a part selected in the waveform */
 bool ui_edit_take_paste(Session *s);            /* Ctrl+V with the mouse over the waveform -> at the bar under it */
@@ -162,6 +168,7 @@ Color ui_channel_color(int idx);
 // ============ Routing / Shortcuts ============
 
 void ui_open_routing(void);
+void ui_open_routing_inputs(void);   /* 2.1: Routing on its Inputs page */
 void ui_open_export(Session *s, int ch, int scene);   /* 1.4.14: the Export Audio dialog for a clip */
 void ui_open_separate(Session *s, int ch, int scene); /* 1.4.14: vocal separation (download on first use, progress) */
 bool ui_separation_busy(void);
@@ -171,6 +178,7 @@ void ui_open_schedule(Session *s, int kind, int ch, int scene);
 void ui_open_schedule_list(Session *s);
 void ui_open_export_scene(Session *s, int scene);
 void ui_open_surround(Session *s, int ch);         /* 1.4.19 */
+void ui_open_tempo_auto(Session *s);              /* 2.2: the master tempo line */
 void ui_open_sound_cards(void);
 bool ui_get_selected_clip(int *ch, int *scene);    /* 1.4.22 */                    /* 1.4.21: more than one sound card */
 void ui_audio_apply(const AudioConfig *c);         /* 1.4.21: apply this audio configuration (as the Audio Settings' Apply) */

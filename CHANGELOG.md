@@ -1,5 +1,92 @@
 # Changelog
 
+## 2.2.6 — 2026-11-27
+- **Windows, Edit → Audio with an ASIO driver**: the "ASIO Panel" button pushed "Sound Cards..." under "Apply". The
+  window is now as wide as its buttons need, so all of them are seen whole.
+- **Windows on ARM (ARM64)** - a first test build (`Makefile.winarm64`, a zip without installing): Windows 10 / 11 on
+  Snapdragon laptops, Surface Pro X ... Audio through WASAPI / WDM-KS / MME / DirectSound (no ASIO). Song separation
+  uses the ARM64 build of ONNX Runtime. Not tried on a real ARM computer yet.
+
+## 2.2.5 — 2026-11-26
+- **Switching from a light theme to a dark one is clean at once**: the light theme's outlines and its darker master
+  fader stayed in the dark themes until Q-LiM was started again (the line that removes them never ran).
+
+## 2.2.4 — 2026-11-26
+- **The waveform shows the real level again**: the height is the clip's level as it is (with its Gain), like before
+  2.2.2 - 2.2.3 made everything look too big. Only the parts that used to be a flat line (very quiet, under about
+  -26 dB) get a small minimum height, so you still see that something is there and how it moves.
+
+## 2.2.3 — 2026-11-26
+Changes from an earlier chat that never reached this code are back (they were made after 2.0.0 and got lost):
+- **Routing > Inputs** (new second page of Routing): every channel's input in one place. Audio channels: which
+  sound card input(s) they record - Mono (one input, heard in L and R) or Stereo (two side by side). The same setting
+  as the right click on a channel's record button, which was easy to miss. Instrument channels: "MIDI from" -
+  "When selected" (as before: the keyboard plays the selected channel), "All MIDI devices" or one device, always,
+  plus a MIDI channel filter (Any / 1-16). So two keyboards can play two instruments at the same time.
+  Saved with the project.
+- **An input button on every channel** (under the output button, as in Bitwig): "In 1-2", "In 3", "All MIDI"...
+  Click: choose the input / mono or stereo / monitoring (instrument channels: Routing > Inputs).
+- With PipeWire the inputs can be chosen before a channel is armed (they were missing until then).
+- **The meter of an armed channel shows the input** (how loud the microphone is), also without monitoring.
+- **One take per channel:** while a channel records, its other cells are normal stop squares again - the channel's
+  stop ends the recording (and the loop after it).
+- Patchbays (Patchance, qpwgraph...) can show the Q-LiM icon (icon name "qlim", also installed as "q-lim").
+- **Song separation works again** (it was fixed in the 2.0.0 packages 3 / 4, but the fix was missing from 2.1 - 2.2.2):
+  ONNX Runtime comes from Microsoft's NuGet package (GitHub took the old downloads offline), and on Windows 7 / 8 it
+  says plainly that it needs Windows 10 or 11.
+- The waveform always shows the quiet parts (the setting in Edit → Performance is gone - it costs nothing).
+
+## 2.2.2 — 2026-11-26
+- **The waveform shows the clip's Gain**: raise or lower "Gain" above the waveform and the waveform grows or
+  shrinks with it, so you see how loud the clip is now (also the separated parts and the surround lanes).
+- **Quiet tracks are no longer a flat line**: the height of the waveform now follows the loudness more like the ear
+  (between a plain and a dB scale, 60 dB): even very quiet parts are visible, loud parts look as before. It costs
+  almost nothing (a few operations per screen column), so it is always on.
+- **Next / ◀ go scene by scene, without jumping**: **Next** plays the scene right after the one that plays now, **◀**
+  the one right before it. If nothing plays, they play the marked scene (or the scene of the marked clip) itself.
+  A scene with nothing to play (only stop buttons and notes) fades everything out - and Q-LiM remembers that place:
+  the next Next / ◀ goes on from there, unless you mark something else.
+- **The library folder button** moved to the far left of the top bar, before "Launch" (the library opens on that
+  side). The Q-LiM name in the middle stays where it was.
+- **The Tempo lane shows at once**: the **Tempo** button above the waveform now opens the lane even when the waveform
+  is small (it makes the waveform a little taller if needed, and the lane takes a share of it).
+
+## 2.2.1 — 2026-11-24
+- **Link different clips** (e.g. the vocals in one channel and the instrumental in another): mark them with
+  **Ctrl + click** (one clip per channel), right click one of them → **Link the N Marked Clips**. Linked clips
+  **start together** (a click, a scene, a controller, quantized or at once), **stop together**, **jump together**
+  (double click on the ruler) and share the **Start / End markers, the loop, WARP and the tempo line**. The cuts,
+  fades, gain and pan stay each clip's own. The clip you right-click gives its settings to the others.
+  They start sample-exactly together: each one waits (silent) until all of them have their audio, then all go.
+  The chain in the corner marks them; right click → Unlink. Copies of the same file (Ctrl+Shift+V) still share
+  everything.
+
+## 2.2.0 — 2026-11-24
+- **Linked copies of clips.** Copy an audio clip (Ctrl+C) and paste it with **Ctrl+Shift+V** (or right click a cell →
+  **Paste as Linked Copy**). The copies are one clip in several cells: a change in any of them - cuts and fades, the
+  start / end / loop markers, WARP and the clip's tempo, gain, pan, pitch, Formants, the tempo line, the surround path -
+  goes to all the others at once. **They scroll in parallel**: a jump in one (double click on the ruler) moves the
+  others that are playing to the same place. A small chain in the corner of the cell shows a linked clip; right click →
+  **Unlink** makes it independent again. Kept in the project and in undo.
+- **Every channel has its own inputs in Patchance** (PipeWire graph mode - the same option in Edit → Audio as for the
+  outputs): next to its outputs, every channel now has **"<name> In L"** and **"<name> In R"** in Patchance /
+  qpwgraph / Helvum. Connect anything there (a microphone, another program) and the armed channel
+  records it and, with Monitor, plays it through its plugins. The input you choose with a right click on the record
+  button (Inputs 1 + 2, Input 3 ...) is linked by Q-LiM itself while the channel is armed, like the outputs; a change
+  made in Patchance comes back to Q-LiM (the menu shows "Custom inputs (set in Patchance)"), and links you make by hand
+  are never removed. New: **"Nothing from the card (only Patchance)"**. All the inputs of the sound card are offered
+  now (not only 1 and 2), and graph mode needs no extra "Q-LiM input" stream any more (one cycle less delay).
+- **Tempo automation.**
+  - **The project tempo** (Play → **Tempo Automation...**, or right click the BPM in the top bar): a line of points
+    over the bars - the master tempo follows it while clips play (bar 1 = the first launched clip), with **Repeat every
+    N bars**. The BPM field gets an orange frame and a small "A" while it is on; typing a tempo switches it off.
+  - **Every clip on its own**: the **Tempo** button above the waveform shows a tempo lane under the waveform, on the
+    same time line. Click = a point, drag = move (snaps to the beats, `Shift` = free), right click / double click =
+    delete, mouse wheel = ±1 BPM (`Shift`: 0.1). A clip with a tempo line plays at it (with WARP, without changing the
+    pitch) instead of following the master tempo; the first point switches WARP on.
+  - Both are saved in the project and are in undo / redo.
+- The record button's menu is as wide as its longest line.
+
 ## 2.0.0 — 2026-11-19
 - **Song separation (File -> Separate) works again.** Microsoft took the ONNX Runtime project off GitHub on
   17.11.2026, together with its downloads, so the first separation stopped with "Could not download ONNX Runtime:

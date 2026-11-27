@@ -1,6 +1,7 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #define _POSIX_C_SOURCE 200809L
 #include "session.h"
+#include "midi.h"
 #include "schedule.h"
 #include "smf.h"
 #include <sndfile.h>
@@ -81,7 +82,17 @@ static void retire(Session *s, void *p)
     g_ret[g_nret].p = p; g_ret[g_nret].cyc = atomic_load(&s->audio_cycles);
     g_nret++;
 }
-static void clip_sur_free(Session *s, Clip *cl) { retire(s, atomic_exchange(&cl->sur_auto, NULL)); }
+static bool link_seek_others(Session *s, int ch, int scene, size_t frame);   /* 2.2 */
+static int  link_members(Session *s, int ch, int scene, int *mc, int *ms, int max);
+static void link_start_now(Session *s, const int *mc, const int *ms, int n, size_t from);
+static void link_scene_extra(Session *s, int scene, int c, double qb);
+static void link_follow_play(Session *s, int id);
+static void link_release(Session *s, const int *mc, const int *ms, int n);
+static void clip_sur_free(Session *s, Clip *cl)
+{
+    retire(s, atomic_exchange(&cl->sur_auto, NULL));
+    retire(s, atomic_exchange(&cl->t_auto, NULL));             /* 2.2: the tempo line goes with the clip too */
+}
 
 // The disk thread asks this callback for the clip's start/end/loop.
 static void clip_region_cb(void *ud, StreamRegion *out)
@@ -261,7 +272,8 @@ static void rebind_all_locked(Session *s)
 }
 
 
-static void clip_start(Clip *cl, size_t from)
+/* everything for a start except "playing" itself (2.2: linked clips are prepared first, then all of them start) */
+static bool clip_prep(Clip *cl, size_t from)
 {
     if (atomic_load(&cl->is_midi)) {                    /* 1.3: a MIDI clip starts from its beginning */
         (void)from;
@@ -269,18 +281,23 @@ static void clip_start(Clip *cl, size_t from)
         atomic_store(&cl->paused, false);
         atomic_store(&cl->ended, false);
         atomic_fetch_add(&cl->m_gen, 1);
-        atomic_store(&cl->playing, true);
-        return;
+        return true;
     }
-    if (!cl->stream) return;
+    if (!cl->stream) return false;
     atomic_store(&cl->xf_dir, 0);                       // manual play cancels the crossfade
     atomic_store(&cl->tr_req_len, -1);                  // 1.4.17: ... and a scene transition (full level)
+    atomic_store(&cl->tr_out, false);
     atomic_store(&cl->paused, false);
     atomic_store(&cl->ended, false);
     atomic_fetch_add(&cl->stretch_gen, 1);              // the stretch starts over from this point
     stream_start(cl->stream, from);
     atomic_store(&cl->position, stream_position(cl->stream));
-    atomic_store(&cl->playing, true);
+    return true;
+}
+
+static void clip_start(Clip *cl, size_t from)
+{
+    if (clip_prep(cl, from)) atomic_store(&cl->playing, true);
 }
 
 static Session *g_ql_session;                       /* for clip_stop: the counter of waiting launches */
@@ -290,6 +307,7 @@ static void clip_stop(Clip *cl)
     if (atomic_exchange(&cl->ql_state, 0) && g_ql_session) atomic_fetch_sub(&g_ql_session->ql_pending, 1);
     atomic_store(&cl->playing, false);
     atomic_store(&cl->paused, false);
+    atomic_store(&cl->tr_out, false);
     if (cl->stretch) stretch_release(cl->stretch);          // the background thread stops reading
     if (cl->stream) stream_stop(cl->stream);
 }
@@ -403,6 +421,7 @@ void session_init(Session *s, int sample_rate)
     atomic_store(&s->quant_beats, 4.0f);               /* 1.1: default = the next bar */
     atomic_store(&s->tr_sec, 4.0f);                    /* 1.4.17 */
     s->tr_cur = -1;
+    s->tr_rest = s->tr_rest_mark = -1;
     atomic_store(&s->sig_num, 4);                      /* 1.4.8 */
     atomic_store(&s->sig_den, 4);
     s->quant_mode = QUANT_BAR;
@@ -442,6 +461,9 @@ void session_release_all_clips(Session *s)
         }
         retire(s, atomic_exchange(&s->channels[c].sur, NULL));     /* 2.1: and the channel's surround setup */
     }
+    retire(s, atomic_exchange(&s->tempo_auto, NULL));              /* 2.2: the master tempo line belongs to the project */
+    atomic_store(&s->tempo_auto_on, false);
+    atomic_store(&s->tempo_auto_loop, 0.0);
     audio_barrier(s);                                                /* nothing waits to be freed after this */
     retire_reap(s, true);
 }
@@ -1164,6 +1186,9 @@ typedef struct {
     char    *edits;              /* step 27: the parts (malloc, NULL = not cut) */
     SurPt   *sur;                /* 1.4.19 points (malloc) */
     int      nsur;
+    TPt     *ta;                 /* 2.2: the tempo line (malloc) */
+    int      nta;
+    int      link_id;            /* 2.2 */
 } SavedClip;
 
 /* Remembers everything of a clip (to load its file again: another sample rate, 1.4.24 another way of playing it) */
@@ -1201,10 +1226,16 @@ static bool clip_save(Session *s, int c, int sc, SavedClip *sv)
         sv->sur = malloc(sizeof(SurPt) * (size_t)sa->n);
         if (sv->sur) { memcpy(sv->sur, sa->p, sizeof(SurPt) * (size_t)sa->n); sv->nsur = sa->n; }
     }
+    TempoAuto *ta = atomic_load(&cl->t_auto);
+    if (ta && ta->n > 0) {
+        sv->ta = malloc(sizeof(TPt) * (size_t)ta->n);
+        if (sv->ta) { memcpy(sv->ta, ta->p, sizeof(TPt) * (size_t)ta->n); sv->nta = ta->n; }
+    }
+    sv->link_id = cl->link_id;
     return true;
 }
 
-static void clip_saved_free(SavedClip *sv) { free(sv->edits); free(sv->sur); sv->edits = NULL; sv->sur = NULL; }
+static void clip_saved_free(SavedClip *sv) { free(sv->edits); free(sv->sur); free(sv->ta); sv->edits = NULL; sv->sur = NULL; sv->ta = NULL; }
 
 /* Loads the clip's file again and gives it back what clip_save remembered (k = new rate / old rate) */
 static int clip_reload(Session *s, const SavedClip *sv, double k)
@@ -1244,6 +1275,11 @@ static int clip_reload(Session *s, const SavedClip *sv, double k)
     session_set_clip_formants(s, sv->ch, sv->sc, sv->fmt);
     session_set_clip_pitch(s, sv->ch, sv->sc, sv->pitch);
     if (sv->nsur > 0) session_clip_set_sur_points(s, sv->ch, sv->sc, sv->sur, sv->nsur);
+    if (sv->nta > 0) {                                 /* 2.2: the tempo line - its frames scaled to the new rate */
+        for (int i = 0; i < sv->nta; ++i) sv->ta[i].x *= k;
+        session_clip_set_tempo_auto(s, sv->ch, sv->sc, sv->ta, sv->nta);
+    }
+    cl->link_id = sv->link_id;
     for (int q = 0; q < STREAM_MAX_CH; ++q) atomic_store(&cl->mc_map[q], sv->mc_map[q]);   /* 2.0 */
     stream_invalidate_preroll(cl->stream);
     return 0;
@@ -1619,17 +1655,13 @@ void session_toggle_clip(Session *s, int ch, int scene)
     s->last_started = ch * MAX_SCENES + scene;
 
     double qb = s->play_now ? -1.0 : ql_target(s);
-    if (qb >= 0.0) { ql_launch_clip(s, ch, cl, qb); return; }   /* 1.1: waits for the next beat/bar */
-
-    if (!atomic_load(&cl->playing)) {
-        for (int sc = 0; sc < s->scene_count; ++sc) {
-            if (sc == scene) continue;
-            Clip *other = &s->channels[ch].clips[sc];
-            if (atomic_load(&other->has_clip) && !atomic_load(&other->is_note))
-                clip_stop(other);
-        }
+    int mc[MAX_CHANNELS], ms[MAX_CHANNELS];
+    int nm = link_members(s, ch, scene, mc, ms, MAX_CHANNELS);   /* 2.2: itself first, then its linked clips */
+    if (qb >= 0.0) {                                 /* 1.1: waits for the next beat/bar (the linked ones: the same beat) */
+        for (int i = 0; i < nm; ++i) ql_launch_clip(s, mc[i], &s->channels[mc[i]].clips[ms[i]], qb);
+        return;
     }
-    clip_start(cl, STREAM_FROM_START);
+    link_start_now(s, mc, ms, nm, STREAM_FROM_START);
 }
 
 void session_play_clip_from(Session *s, int ch, int scene, size_t frame)
@@ -1639,15 +1671,13 @@ void session_play_clip_from(Session *s, int ch, int scene, size_t frame)
     Clip *cl = &s->channels[ch].clips[scene];
     if (!atomic_load(&cl->has_clip) || atomic_load(&cl->is_note) || !cl->stream) return;
     if (frame > cl->wav.frame_count) frame = cl->wav.frame_count;
+    if (link_seek_others(s, ch, scene, frame)) return;   /* 2.2: linked clips that play jump together */
     if (atomic_load(&cl->playing)) { session_seek_clip(s, ch, scene, frame); return; }
     session_queue_clear(s);                         // manual play -> the queue is cleared
     s->last_started = ch * MAX_SCENES + scene;
-    for (int sc = 0; sc < s->scene_count; ++sc) {
-        if (sc == scene) continue;
-        Clip *other = &s->channels[ch].clips[sc];
-        if (atomic_load(&other->has_clip) && !atomic_load(&other->is_note)) clip_stop(other);
-    }
-    clip_start(cl, frame);
+    int mc[MAX_CHANNELS], ms[MAX_CHANNELS];
+    int nm = link_members(s, ch, scene, mc, ms, MAX_CHANNELS);   /* 2.2: the linked ones start there too */
+    link_start_now(s, mc, ms, nm, frame);
 }
 
 void session_midi_play_from(Session *s, int ch, int scene, double beat)
@@ -1952,6 +1982,7 @@ void session_play_scene(Session *s, int scene)
             Clip *target = &s->channels[c].clips[scene];
             if (atomic_load(&target->has_clip) && !atomic_load(&target->is_note) && (target->stream || atomic_load(&target->is_midi))) {
                 ql_launch_clip(s, c, target, qb);
+                link_scene_extra(s, scene, c, qb);  /* 2.2 */
             } else {                                /* no clip in this scene: what plays in this channel stops then */
                 ql_cancel_channel(s, c, NULL);
                 for (int sc = 0; sc < s->scene_count; ++sc) {
@@ -1972,6 +2003,7 @@ void session_play_scene(Session *s, int scene)
         if (atomic_load(&target->has_clip) && !atomic_load(&target->is_note))
             clip_start(target, STREAM_FROM_START);
     }
+    for (int c = 0; c < s->channel_count; ++c) link_scene_extra(s, scene, c, -1.0);   /* 2.2 */
 }
 
 void session_play_scene_now(Session *s, int scene)
@@ -2125,6 +2157,7 @@ float session_transition_progress(Session *s)
 /* a ramp to `to` (0..1) over len frames; from < 0 = from where it is */
 static void tr_request(Clip *cl, float from, float to, long len)
 {
+    if (to > 0.0f) atomic_store(&cl->tr_out, false);
     atomic_store(&cl->tr_req_from, from);
     atomic_store(&cl->tr_req_to, to);
     atomic_store(&cl->tr_req_len, len > 0 ? len : 1);
@@ -2146,7 +2179,7 @@ int session_transition_to(Session *s, int scene)
             Clip *o = &s->channels[c].clips[sc];
             if (sc == scene || !atomic_load(&o->has_clip) || !atomic_load(&o->playing)) continue;
             if (atomic_load(&o->is_midi) || midi_b) clip_stop(o);      /* (an instrument plays one clip: it switches) */
-            else tr_request(o, -1.0f, 0.0f, len);                     /* fades out, then stops by itself */
+            else { tr_request(o, -1.0f, 0.0f, len); atomic_store(&o->tr_out, true); }   /* fades out, then stops by itself */
         }
         if (!has_b) continue;
         if (midi_b) { if (!atomic_load(&b->playing)) clip_start(b, STREAM_FROM_START); continue; }
@@ -2176,34 +2209,45 @@ static bool scene_has_clips(Session *s, int sc)
     }
     return false;
 }
-int session_transition_next(Session *s)
+/* how many clips of the scene play now and are not fading out (2.2.2) */
+static int scene_live(Session *s, int sc)
 {
-    if (!s || s->scene_count <= 0) return 1;
-    int cur = s->tr_cur;
-    if (cur < 0)                                    /* nothing launched as a scene: the first scene that plays */
-        for (int sc = 0; sc < s->scene_count && cur < 0; ++sc)
-            for (int c = 0; c < s->channel_count; ++c) {
-                Clip *cl = &s->channels[c].clips[sc];
-                if (atomic_load(&cl->has_clip) && atomic_load(&cl->playing)) { cur = sc; break; }
-            }
-    for (int sc = cur + 1; sc < s->scene_count; ++sc)
-        if (scene_has_clips(s, sc)) return session_transition_to(s, sc);
-    return 2;                                       /* (no scene after it) */
-}
-int session_transition_back(Session *s)
-{
-    if (!s) return 1;
-    while (s->tr_hist_n > 0) {
-        int sc = s->tr_hist[--s->tr_hist_n];
-        if (sc >= 0 && sc < s->scene_count) {
-            int hn = s->tr_hist_n;
-            int r = session_transition_to(s, sc);
-            s->tr_hist_n = hn;                      /* (going back is not a new step) */
-            return r;
-        }
+    int n = 0;
+    for (int c = 0; c < s->channel_count; ++c) {
+        Clip *cl = &s->channels[c].clips[sc];
+        if (atomic_load(&cl->has_clip) && !atomic_load(&cl->is_note) && atomic_load(&cl->playing) && !atomic_load(&cl->tr_out)) n++;
     }
-    return 2;                                       /* nothing before */
+    return n;
 }
+int session_scene_step(Session *s, int dir, int marked)
+{
+    if (!s || s->scene_count <= 0 || (dir != 1 && dir != -1)) return 1;
+    if (marked >= s->scene_count) marked = -1;
+    /* the scene that plays now: the one launched last, if it still plays; else the one with the most clips playing */
+    int cur = -1;
+    if (s->tr_cur >= 0 && s->tr_cur < s->scene_count && scene_live(s, s->tr_cur) > 0) cur = s->tr_cur;
+    else {
+        int best = 0;
+        for (int sc = 0; sc < s->scene_count; ++sc) { int k = scene_live(s, sc); if (k > best) { best = k; cur = sc; } }
+    }
+    int target;
+    if (cur >= 0) target = cur + dir;
+    else if (s->tr_rest >= 0 && s->tr_rest < s->scene_count && (marked < 0 || marked == s->tr_rest_mark)) target = s->tr_rest + dir;
+    else if (marked >= 0) target = marked;
+    else target = dir > 0 ? 0 : -1;
+    if (target < 0 || target >= s->scene_count) return 2;
+    if (scene_has_clips(s, target)) {
+        s->tr_rest = -1;
+        return session_transition_to(s, target);
+    }
+    /* an empty scene (only stop buttons and notes): everything fades out, and this place is remembered */
+    session_transition_to(s, target);
+    s->tr_rest = target;
+    s->tr_rest_mark = marked;
+    return 3;
+}
+int session_transition_next(Session *s) { return session_scene_step(s, 1, -1); }
+int session_transition_back(Session *s) { return session_scene_step(s, -1, -1); }
 
 /* 1.4.2: stop one clip (a controller's Stop button) */
 void session_stop_clip(Session *s, int ch, int scene)
@@ -2285,10 +2329,64 @@ bool session_is_armed(Session *s, int ch) { return s && ch >= 0 && ch < s->chann
 void session_set_rec_input(Session *s, int ch, int first, bool stereo)
 {
     if (!s || ch < 0 || ch >= s->channel_count) return;
-    if (first < 0) first = 0;
+    if (first < -1) first = -1;                       /* 2.2: -1 = nothing from the card (graph mode: only Patchance links) */
     if (first > 62) first = 62;
     atomic_store(&s->channels[ch].rec_in_first, first);
     atomic_store(&s->channels[ch].rec_in_stereo, stereo);
+    atomic_store(&s->channels[ch].in_custom, false);
+}
+
+/* 2.2: the inputs as masks (graph mode): bit k = the card's capture port k. Without in_custom they follow
+ * rec_in_first / rec_in_stereo; a change made in Patchance comes back here and becomes "first (+1)" when it can. */
+void session_get_rec_input_masks(Session *s, int ch, uint64_t *l, uint64_t *r)
+{
+    uint64_t a = 0, b = 0;
+    if (s && ch >= 0 && ch < s->channel_count) {
+        Channel *c = &s->channels[ch];
+        if (atomic_load(&c->in_custom)) { a = atomic_load(&c->in_l); b = atomic_load(&c->in_r); }
+        else {
+            int f = atomic_load(&c->rec_in_first);
+            if (f >= 0 && f < 63) {
+                a = (uint64_t)1 << f;
+                int g = atomic_load(&c->rec_in_stereo) ? f + 1 : f;
+                b = (uint64_t)1 << g;
+            }
+        }
+    }
+    if (l) *l = a;
+    if (r) *r = b;
+}
+
+void session_set_rec_input_masks(Session *s, int ch, uint64_t l, uint64_t r)
+{
+    if (!s || ch < 0 || ch >= s->channel_count) return;
+    Channel *c = &s->channels[ch];
+    if (!l && !r) { session_set_rec_input(s, ch, -1, atomic_load(&c->rec_in_stereo)); return; }
+    if (l && !(l & (l - 1)) && r && !(r & (r - 1))) {             /* one port each */
+        int a = __builtin_ctzll(l), b = __builtin_ctzll(r);
+        if (b == a + 1) { session_set_rec_input(s, ch, a, true); return; }
+        if (b == a)     { session_set_rec_input(s, ch, a, false); return; }
+    }
+    atomic_store(&c->in_l, l);
+    atomic_store(&c->in_r, r);
+    atomic_store(&c->in_custom, true);
+    int lo = __builtin_ctzll(l ? l : r);                           /* the single-stream mode records from here */
+    atomic_store(&c->rec_in_first, lo);
+    atomic_store(&c->rec_in_stereo, l && r && __builtin_ctzll(r) == lo + 1);
+}
+void session_set_midi_input(Session *s, int ch, int mode, const char *dev, int chan)
+{
+    if (!s || ch < 0 || ch >= s->channel_count) return;
+    Channel *c = &s->channels[ch];
+    if (mode < 0 || mode > 2) mode = 0;
+    if (chan < 0 || chan > 16) chan = 0;
+    if (mode == 2) {
+        if (!dev || !*dev) mode = 0;
+        else { snprintf(c->midi_in_dev, sizeof c->midi_in_dev, "%s", dev); atomic_store(&c->midi_in_tag, midi_tag_of(dev)); }
+    }
+    if (mode != 2) { c->midi_in_dev[0] = 0; atomic_store(&c->midi_in_tag, 0); }
+    atomic_store(&c->midi_in_chan, chan);
+    atomic_store(&c->midi_in_mode, mode);
 }
 void session_set_monitor(Session *s, int ch, bool on) { if (s && ch >= 0 && ch < s->channel_count) atomic_store(&s->channels[ch].monitor, on); }
 
@@ -2609,6 +2707,29 @@ static void rec_abort_all(Session *s)
             printf("rec: stopped by a change of the grid - the audio stays in %s\n", u->path);
         }
         rec_free(s, r);
+    }
+}
+
+/* 2.1: is this channel recording (or waiting to) in any cell */
+bool session_ch_recording(Session *s, int ch)
+{
+    if (!s || atomic_load(&s->rec_active) <= 0) return false;
+    for (int i = 0; i < MAX_REC; ++i) {
+        int st = atomic_load(&s->rec[i].state);
+        if (s->rec[i].ch == ch && (st == REC_WAIT || st == REC_ON || st == REC_STOPPING)) return true;
+    }
+    return false;
+}
+/* 2.1: the channel's stop: ends its recording now (a waiting one is cancelled) */
+void session_rec_stop_channel(Session *s, int ch)
+{
+    if (!s || atomic_load(&s->rec_active) <= 0) return;
+    for (int i = 0; i < MAX_REC; ++i) {
+        RecSlot *r = &s->rec[i];
+        if (r->ch != ch) continue;
+        int st = atomic_load(&r->state);
+        if (st == REC_WAIT) session_rec_cell(s, r->ch, r->sc, r->midi, NULL, 0, NULL, 0);
+        else if (st == REC_ON) { atomic_store(&r->stop_beat, -1.0); atomic_store(&r->state, REC_STOPPING); }
     }
 }
 
@@ -3162,6 +3283,129 @@ void session_set_tempo(Session *s, float bpm)
     atomic_store(&g_master_tempo, atomic_load(&s->tempo));
 }
 
+/* ============ 2.2: tempo automation ============ */
+static Clip *clip_at(Session *s, int ch, int scene);
+float tauto_at(const TempoAuto *a, double x)
+{
+    if (!a || a->n <= 0) return 0.0f;
+    if (x <= a->p[0].x) return a->p[0].bpm;
+    if (x >= a->p[a->n - 1].x) return a->p[a->n - 1].bpm;
+    int lo = 0, hi = a->n - 1;                         /* p[lo].x <= x < p[hi].x */
+    while (hi - lo > 1) { int m = (lo + hi) / 2; if (a->p[m].x <= x) lo = m; else hi = m; }
+    double dx = a->p[hi].x - a->p[lo].x;
+    if (dx <= 0.0) return a->p[hi].bpm;
+    double t = (x - a->p[lo].x) / dx;
+    return (float)((double)a->p[lo].bpm + ((double)a->p[hi].bpm - (double)a->p[lo].bpm) * t);
+}
+
+static int tpt_cmp(const void *a, const void *b)
+{
+    double x = ((const TPt *)a)->x, y = ((const TPt *)b)->x;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+void tauto_sort(TPt *p, int n) { if (p && n > 1) qsort(p, (size_t)n, sizeof(TPt), tpt_cmp); }
+
+int tauto_to_text(const TPt *p, int n, char *out, size_t size)
+{
+    if (!out || size == 0) return 0;
+    out[0] = 0;
+    size_t o = 0;
+    for (int i = 0; i < n; ++i) {
+        int k = snprintf(out + o, size - o, "%s%.3f:%.2f", i ? " " : "", p[i].x, (double)p[i].bpm);
+        if (k < 0 || (size_t)k >= size - o) { out[o] = 0; return i; }
+        o += (size_t)k;
+    }
+    return n;
+}
+
+int tauto_from_text(const char *txt, TPt *out, int max)
+{
+    int n = 0;
+    const char *q = txt;
+    while (q && *q && n < max) {
+        char *e1, *e2;
+        double x = strtod(q, &e1);
+        if (e1 == q || *e1 != ':') break;
+        double b = strtod(e1 + 1, &e2);
+        if (e2 == e1 + 1) break;
+        if (isfinite(x) && isfinite(b) && b > 0.0) { out[n].x = x; out[n].bpm = clamp_bpm((float)b); ++n; }
+        q = e2;
+        while (*q == ' ' || *q == ',') ++q;
+    }
+    tauto_sort(out, n);
+    return n;
+}
+
+static TempoAuto *tauto_make(const TPt *p, int n)
+{
+    if (!p || n <= 0) return NULL;
+    if (n > TEMPO_AUTO_MAX) n = TEMPO_AUTO_MAX;
+    TempoAuto *a = malloc(sizeof *a + (size_t)n * sizeof(TPt));
+    if (!a) return NULL;
+    a->n = n;
+    memcpy(a->p, p, (size_t)n * sizeof(TPt));
+    for (int i = 0; i < n; ++i) a->p[i].bpm = clamp_bpm(a->p[i].bpm);
+    tauto_sort(a->p, n);
+    return a;
+}
+
+static int tauto_copy_out(const TempoAuto *a, TPt *out, int max)
+{
+    if (!a) return 0;
+    if (!out) return a->n;
+    int n = a->n < max ? a->n : max;
+    memcpy(out, a->p, (size_t)n * sizeof(TPt));
+    return n;
+}
+
+void session_set_tempo_auto(Session *s, const TPt *p, int n)
+{
+    if (!s) return;
+    retire(s, atomic_exchange(&s->tempo_auto, tauto_make(p, n)));
+}
+int session_get_tempo_auto(Session *s, TPt *out, int max) { return s ? tauto_copy_out(atomic_load(&s->tempo_auto), out, max) : 0; }
+void session_set_tempo_auto_on(Session *s, bool on) { if (s) atomic_store(&s->tempo_auto_on, on); }
+bool session_get_tempo_auto_on(Session *s) { return s && atomic_load(&s->tempo_auto_on); }
+void session_set_tempo_auto_loop(Session *s, double beats)
+{
+    if (!s) return;
+    if (!(beats > 0.0) || !isfinite(beats)) beats = 0.0;
+    if (beats > 100000.0) beats = 100000.0;
+    atomic_store(&s->tempo_auto_loop, beats);
+}
+double session_get_tempo_auto_loop(Session *s) { return s ? atomic_load(&s->tempo_auto_loop) : 0.0; }
+
+/* audio thread, before every block: the beat of the transport -> the master tempo (the WARP clips follow it) */
+void session_tempo_auto_tick(Session *s)
+{
+    if (!s || !atomic_load_explicit(&s->tempo_auto_on, memory_order_relaxed)) return;
+    const TempoAuto *a = atomic_load_explicit(&s->tempo_auto, memory_order_acquire);
+    if (!a || a->n <= 0) return;
+    double b = atomic_load(&s->tp_running) ? atomic_load(&s->tp_beats) : 0.0;
+    double L = atomic_load(&s->tempo_auto_loop);
+    if (L > 0.0 && b >= L) b = fmod(b, L);
+    float t = clamp_bpm(tauto_at(a, b));
+    if (fabsf(t - atomic_load(&s->tempo)) >= 0.005f) session_set_tempo(s, t);
+}
+
+void session_clip_set_tempo_auto(Session *s, int ch, int scene, const TPt *p, int n)
+{
+    Clip *cl = clip_at(s, ch, scene);
+    if (!cl) return;
+    retire(s, atomic_exchange(&cl->t_auto, tauto_make(p, n)));
+}
+int session_clip_get_tempo_auto(Session *s, int ch, int scene, TPt *out, int max)
+{
+    Clip *cl = clip_at(s, ch, scene);
+    return cl ? tauto_copy_out(atomic_load(&cl->t_auto), out, max) : 0;
+}
+float session_clip_tempo_at(const Clip *cl, double frame)
+{
+    if (!cl) return 0.0f;
+    const TempoAuto *a = atomic_load_explicit(&((Clip *)cl)->t_auto, memory_order_acquire);
+    return a ? tauto_at(a, frame) : 0.0f;
+}
+
 static Clip *clip_at(Session *s, int ch, int scene)
 {
     if (!s || ch < 0 || ch >= s->channel_count || scene < 0 || scene >= MAX_SCENES) return NULL;
@@ -3348,6 +3592,8 @@ float session_clip_bpm_play(Session *s, int ch, int scene)
     if (!cl) return 0.0f;
     float o = clip_orig(cl);
     if (!atomic_load(&cl->warp) || o <= 0.0f) return o;
+    float ta = session_clip_tempo_at(cl, (double)atomic_load(&cl->position));   /* 2.2: its own tempo line */
+    if (ta > 0.0f) return ta;
     return atomic_load(&g_master_tempo);           /* 1.1: WARP = the master tempo */
 }
 
@@ -3464,6 +3710,8 @@ double session_clip_speed_warp(const Clip *cl)
     float o = clip_orig(cl);
     if (o <= 0.0f) return 1.0;
     float p = atomic_load(&g_master_tempo);         /* 1.1: WARP clips follow the master tempo */
+    float ta = session_clip_tempo_at(cl, (double)atomic_load(&((Clip *)cl)->position));   /* 2.2: ... or their own tempo line */
+    if (ta > 0.0f) p = ta;
     if (p <= 0.0f) return 1.0;
     double sp = (double)p / (double)o;
     if (sp < STRETCH_SPEED_MIN) sp = STRETCH_SPEED_MIN;
@@ -4035,3 +4283,342 @@ void session_fx_toggle_bypass(Session *s, int ch, int idx)
     if (idx < 0 || idx >= c->fx_count) return;
     c->fx[idx].bypass = !c->fx[idx].bypass;
 }
+
+/* ============ 2.2: linked copies ============
+ * Clips with the same link_id are copies of one another: a change in one of them (the cuts and fades, the markers,
+ * the loop, warp and its tempo, gain, pan, pitch, the tempo line, the surround path) goes to the others. The main loop
+ * calls session_link_sync every frame: a clip whose settings differ from what was synchronized last (link_sig) is
+ * the one that was changed - the others get its settings. Their audio file must be the same. */
+static uint64_t lk_mix(uint64_t h, const void *p, size_t n)
+{
+    const unsigned char *b = p;
+    for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+static uint64_t link_sig_of(Session *s, int ch, int sc)
+{
+    Clip *cl = &s->channels[ch].clips[sc];
+    uint64_t h = 1469598103934665603ull;
+    const EditList *e = cl->edit ? atomic_load(&cl->edit->list) : NULL;
+    if (e) { h = lk_mix(h, &e->len, sizeof e->len); h = lk_mix(h, &e->n, sizeof e->n); h = lk_mix(h, e->seg, (size_t)e->n * sizeof(EditSeg)); }
+    size_t v[5] = { atomic_load(&cl->loop_start), atomic_load(&cl->loop_end), atomic_load(&cl->start_marker),
+                    atomic_load(&cl->end_marker), (size_t)atomic_load(&cl->loop) };
+    h = lk_mix(h, v, sizeof v);
+    float f[5] = { atomic_load(&cl->bpm_fix), atomic_load(&cl->cgain_db), atomic_load(&cl->cpan), atomic_load(&cl->pitch_st),
+                   (float)(atomic_load(&cl->warp) ? 1 : 0) + (atomic_load(&cl->pitch_fmt) ? 2.0f : 0.0f) };
+    h = lk_mix(h, f, sizeof f);
+    const TempoAuto *ta = atomic_load(&cl->t_auto);
+    if (ta) h = lk_mix(h, ta->p, (size_t)ta->n * sizeof(TPt));
+    h = lk_mix(h, "|", 1);
+    const SurAuto *sa = atomic_load(&cl->sur_auto);
+    if (sa) h = lk_mix(h, sa->p, (size_t)sa->n * sizeof(SurPt));
+    return h;
+}
+
+static bool link_member(Session *s, int ch, int sc, int id)
+{
+    Clip *cl = &s->channels[ch].clips[sc];
+    return cl->link_id == id && atomic_load(&cl->has_clip) && !atomic_load(&cl->is_note) && !atomic_load(&cl->is_midi);
+}
+
+/* dst gets the settings of src (both audio clips of the same file) */
+static void link_copy(Session *s, int sch, int ssc, int dch, int dsc)
+{
+    Clip *a = &s->channels[sch].clips[ssc], *b = &s->channels[dch].clips[dsc];
+    bool same = strcmp(a->path, b->path) == 0;        /* a copy of the same file: everything; another file: the time */
+    const EditList *ea = session_clip_edits(s, sch, ssc), *eb = session_clip_edits(s, dch, dsc);
+    if (same && ea && eb && (ea->n != eb->n || ea->len != eb->len || memcmp(ea->seg, eb->seg, (size_t)ea->n * sizeof(EditSeg)) != 0)) {
+        EditList *nl = edit_clone(ea);
+        if (nl) session_clip_apply_edits(s, dch, dsc, nl, -1);
+    }
+    size_t fc = b->wav.frame_count;
+    #define LIM(v) ((v) > fc ? fc : (v))
+    atomic_store(&b->loop_start, LIM(atomic_load(&a->loop_start)));
+    atomic_store(&b->loop_end, LIM(atomic_load(&a->loop_end)));
+    atomic_store(&b->loop, atomic_load(&a->loop));
+    atomic_store(&b->end_marker, LIM(atomic_load(&a->end_marker)));
+    if (atomic_load(&b->start_marker) != LIM(atomic_load(&a->start_marker))) {
+        atomic_store(&b->start_marker, LIM(atomic_load(&a->start_marker)));
+        stream_invalidate_preroll(b->stream);
+    }
+    #undef LIM
+    if (same) {
+        atomic_store(&b->bpm_fix, atomic_load(&a->bpm_fix));
+        if (atomic_load(&a->bpm_detected) > 0.0f && atomic_load(&b->bpm_detected) <= 0.0f)
+            atomic_store(&b->bpm_detected, atomic_load(&a->bpm_detected));
+        session_set_clip_gain(s, dch, dsc, atomic_load(&a->cgain_db));
+        session_set_clip_pan(s, dch, dsc, atomic_load(&a->cpan));
+        session_set_clip_formants(s, dch, dsc, atomic_load(&a->pitch_fmt));
+        session_set_clip_pitch(s, dch, dsc, atomic_load(&a->pitch_st));
+    }
+    if (atomic_load(&a->warp) != atomic_load(&b->warp)) session_set_clip_warp(s, dch, dsc, atomic_load(&a->warp));
+    {
+        static TPt tp[TEMPO_AUTO_MAX];
+        int n = session_clip_get_tempo_auto(s, sch, ssc, tp, TEMPO_AUTO_MAX);
+        const TempoAuto *tb = atomic_load(&b->t_auto);
+        int nb = tb ? tb->n : 0;
+        if (n != nb || (n > 0 && memcmp(tp, tb->p, (size_t)n * sizeof(TPt)) != 0)) session_clip_set_tempo_auto(s, dch, dsc, tp, n);
+    }
+    if (same) {
+        static SurPt sp[SUR_MAX_PTS];
+        int n = session_clip_get_sur_points(s, sch, ssc, sp, SUR_MAX_PTS);
+        const SurAuto *sb = atomic_load(&b->sur_auto);
+        int nb = sb ? sb->n : 0;
+        if (n != nb || (n > 0 && memcmp(sp, sb->p, (size_t)n * sizeof(SurPt)) != 0)) session_clip_set_sur_points(s, dch, dsc, n ? sp : NULL, n);
+    }
+}
+
+int session_link_clips(Session *s, int sch, int ssc, int dch, int dsc)
+{
+    Clip *a = audio_clip(s, sch, ssc), *b = audio_clip(s, dch, dsc);
+    if (!a || !b || a == b || strcmp(a->path, b->path) != 0) return 1;
+    int id = a->link_id;
+    if (id <= 0) {
+        int m = 0;
+        for (int c = 0; c < s->channel_count; ++c)
+            for (int sc = 0; sc < MAX_SCENES; ++sc) if (s->channels[c].clips[sc].link_id > m) m = s->channels[c].clips[sc].link_id;
+        id = m + 1;
+        a->link_id = id;
+    }
+    b->link_id = id;
+    link_copy(s, sch, ssc, dch, dsc);
+    a->link_sig = link_sig_of(s, sch, ssc);
+    b->link_sig = link_sig_of(s, dch, dsc);
+    return 0;
+}
+
+int session_clip_link_count(Session *s, int ch, int scene)
+{
+    Clip *cl = audio_clip(s, ch, scene);
+    if (!cl || cl->link_id <= 0) return 0;
+    int n = 0;
+    for (int c = 0; c < s->channel_count; ++c)
+        for (int sc = 0; sc < s->scene_count; ++sc) if (link_member(s, c, sc, cl->link_id)) ++n;
+    return n;
+}
+
+void session_unlink_clip(Session *s, int ch, int scene)
+{
+    Clip *cl = clip_at(s, ch, scene);
+    if (!cl || cl->link_id <= 0) return;
+    int id = cl->link_id;
+    cl->link_id = 0;
+    int left = 0, lc = -1, ls = -1;                   /* a group of one is no group */
+    for (int c = 0; c < s->channel_count; ++c)
+        for (int sc = 0; sc < MAX_SCENES; ++sc) if (s->channels[c].clips[sc].link_id == id) { ++left; lc = c; ls = sc; }
+    if (left == 1) s->channels[lc].clips[ls].link_id = 0;
+}
+
+void session_link_sync(Session *s)
+{
+    if (!s) return;
+    enum { LK_GROUPS = 64 };
+    int ids[LK_GROUPS], cnt[LK_GROUPS], src_c[LK_GROUPS], src_s[LK_GROUPS], ng = 0;
+    for (int c = 0; c < s->channel_count; ++c)
+        for (int sc = 0; sc < MAX_SCENES; ++sc) {
+            Clip *cl = &s->channels[c].clips[sc];
+            if (cl->link_id <= 0) continue;
+            if (!atomic_load(&cl->has_clip) || atomic_load(&cl->is_note) || atomic_load(&cl->is_midi) || sc >= s->scene_count) {
+                cl->link_id = 0;                      /* (became something else) */
+                continue;
+            }
+            int g = 0;
+            while (g < ng && ids[g] != cl->link_id) ++g;
+            if (g == ng) { if (ng == LK_GROUPS) continue; ids[ng] = cl->link_id; cnt[ng] = 0; src_c[ng] = -1; src_s[ng] = -1; ++ng; }
+            ++cnt[g];
+            if (src_c[g] < 0 && link_sig_of(s, c, sc) != cl->link_sig) { src_c[g] = c; src_s[g] = sc; }
+        }
+    for (int g = 0; g < ng; ++g) {
+        if (cnt[g] < 2) {                              /* alone: not linked any more */
+            for (int c = 0; c < s->channel_count; ++c)
+                for (int sc = 0; sc < MAX_SCENES; ++sc) if (s->channels[c].clips[sc].link_id == ids[g]) s->channels[c].clips[sc].link_id = 0;
+            continue;
+        }
+        if (src_c[g] < 0) continue;                    /* nothing changed */
+        Clip *a = &s->channels[src_c[g]].clips[src_s[g]];
+        for (int c = 0; c < s->channel_count; ++c)
+            for (int sc = 0; sc < s->scene_count; ++sc) {
+                Clip *b = &s->channels[c].clips[sc];
+                if (b == a || b->link_id != ids[g]) continue;
+                link_copy(s, src_c[g], src_s[g], c, sc);
+                b->link_sig = link_sig_of(s, c, sc);
+            }
+        a->link_sig = link_sig_of(s, src_c[g], src_s[g]);
+    }
+    for (int g = 0; g < ng; ++g) if (cnt[g] >= 2) link_follow_play(s, ids[g]);   /* start / stop together */
+}
+
+/* 2.2: the held streams wait until every one of them has its audio (at most ~0.3 s), then all go at once */
+static void link_release(Session *s, const int *mc, const int *ms, int n)
+{
+    for (int t = 0; t < 300; ++t) {
+        bool all = true;
+        for (int i = 0; i < n && all; ++i) {
+            Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+            if (cl->stream && !stream_ready(cl->stream)) all = false;
+        }
+        if (all) break;
+        struct timespec ts = { 0, 1000000L };
+        nanosleep(&ts, NULL);
+    }
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+        if (cl->stream) stream_hold(cl->stream, false);
+    }
+}
+
+/* 2.2: a jump in one linked clip: the others that are playing jump with it ("scrolling them in parallel") -
+ * all of them wait for their audio and go on together */
+static bool link_seek_others(Session *s, int ch, int scene, size_t frame)
+{
+    Clip *cl = clip_at(s, ch, scene);
+    if (!cl || cl->link_id <= 0 || !atomic_load(&cl->playing)) return false;
+    int mc[MAX_CHANNELS], ms[MAX_CHANNELS], n = 0;
+    mc[n] = ch; ms[n] = scene; ++n;
+    for (int c = 0; c < s->channel_count && n < MAX_CHANNELS; ++c)
+        for (int sc = 0; sc < s->scene_count; ++sc) {
+            Clip *o = &s->channels[c].clips[sc];
+            if (o == cl || !link_member(s, c, sc, cl->link_id)) continue;
+            if (atomic_load(&o->playing) || atomic_load(&o->paused)) { mc[n] = c; ms[n] = sc; ++n; break; }
+        }
+    if (n < 2) return false;
+    for (int i = 0; i < n; ++i) { Clip *o = &s->channels[mc[i]].clips[ms[i]]; if (o->stream) stream_hold(o->stream, true); }
+    for (int i = 1; i < n; ++i) session_seek_clip(s, mc[i], ms[i], frame);
+    session_seek_clip(s, ch, scene, frame);
+    link_release(s, mc, ms, n);
+    return true;
+}
+
+/* 2.2: the clip and its linked clips (itself first). Only one per channel: a channel plays one clip at a time. */
+static int link_members(Session *s, int ch, int scene, int *mc, int *ms, int max)
+{
+    int n = 0;
+    mc[n] = ch; ms[n] = scene; ++n;
+    Clip *cl = &s->channels[ch].clips[scene];
+    if (cl->link_id <= 0) return n;
+    for (int c = 0; c < s->channel_count && n < max; ++c) {
+        if (c == ch) continue;
+        for (int sc = 0; sc < s->scene_count; ++sc)
+            if (link_member(s, c, sc, cl->link_id)) { mc[n] = c; ms[n] = sc; ++n; break; }
+    }
+    return n;
+}
+
+/* starts the clips at once: the others in their channels stop, every stream is prepared first, then all of them get
+ * "playing" one right after another (so the audio thread starts them in the same block) */
+static void link_start_now(Session *s, const int *mc, const int *ms, int n, size_t from)
+{
+    bool go[MAX_CHANNELS];
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+        if (!atomic_load(&cl->playing))
+            for (int sc = 0; sc < s->scene_count; ++sc) {
+                if (sc == ms[i]) continue;
+                Clip *o = &s->channels[mc[i]].clips[sc];
+                if (atomic_load(&o->has_clip) && !atomic_load(&o->is_note)) clip_stop(o);
+            }
+    }
+    bool hold = n > 1;                                /* (one clip: as always) */
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+        size_t f = from;
+        if (f != STREAM_FROM_START && f > cl->wav.frame_count) f = cl->wav.frame_count;
+        if (hold && cl->stream) stream_hold(cl->stream, true);
+        go[i] = clip_prep(cl, f);
+    }
+    for (int i = 0; i < n; ++i) if (go[i]) atomic_store(&s->channels[mc[i]].clips[ms[i]].playing, true);
+    for (int i = 0; i < n; ++i) s->channels[mc[i]].clips[ms[i]].link_play = go[i];
+    if (hold) link_release(s, mc, ms, n);
+}
+
+/* a scene starts: the clips linked to its clip in channel c start with it - in channels that have no clip in this scene */
+static void link_scene_extra(Session *s, int scene, int c, double qb)
+{
+    Clip *t = &s->channels[c].clips[scene];
+    if (t->link_id <= 0 || !atomic_load(&t->has_clip)) return;
+    for (int oc = 0; oc < s->channel_count; ++oc) {
+        if (oc == c || atomic_load(&s->channels[oc].clips[scene].has_clip)) continue;
+        for (int sc = 0; sc < s->scene_count; ++sc) {
+            if (sc == scene || !link_member(s, oc, sc, t->link_id)) continue;
+            Clip *o = &s->channels[oc].clips[sc];
+            if (qb >= 0.0) { if (atomic_load(&o->ql_state) != 1) ql_launch_clip(s, oc, o, qb); }
+            else if (!atomic_load(&o->playing)) { clip_start(o, STREAM_FROM_START); o->link_play = true; }
+            break;
+        }
+    }
+}
+
+int session_link_group(Session *s, const int *ch, const int *sc, int n, int src)
+{
+    if (!s || !ch || !sc || n < 2) return 1;
+    int ok = 0;
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < i; ++j) if (ch[j] == ch[i]) return 2;
+    for (int i = 0; i < n; ++i) {
+        if (!audio_clip(s, ch[i], sc[i])) return 1;
+        ++ok;
+    }
+    if (ok < 2) return 1;
+    if (src < 0 || src >= n) src = 0;
+    int m = 0;
+    for (int c = 0; c < s->channel_count; ++c)
+        for (int k = 0; k < MAX_SCENES; ++k) if (s->channels[c].clips[k].link_id > m) m = s->channels[c].clips[k].link_id;
+    int id = m + 1;                                    /* a new group (the clips leave their old groups) */
+    for (int i = 0; i < n; ++i) s->channels[ch[i]].clips[sc[i]].link_id = id;
+    for (int i = 0; i < n; ++i) if (i != src) link_copy(s, ch[src], sc[src], ch[i], sc[i]);
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[ch[i]].clips[sc[i]];
+        cl->link_sig = link_sig_of(s, ch[i], sc[i]);
+        cl->link_play = atomic_load(&cl->playing);
+    }
+    return 0;
+}
+
+/* 2.2: start / stop together, also when it happens another way (a scene, the queue, a controller, the end of a clip):
+ * called by session_link_sync for every group, after the settings */
+static void link_follow_play(Session *s, int id)
+{
+    int mc[MAX_CHANNELS], ms[MAX_CHANNELS], n = 0;
+    for (int c = 0; c < s->channel_count && n < MAX_CHANNELS; ++c) {   /* one per channel: the one that plays (or did) */
+        int pick = -1, rank = -1;
+        for (int sc = 0; sc < s->scene_count; ++sc) {
+            if (!link_member(s, c, sc, id)) continue;
+            Clip *cl = &s->channels[c].clips[sc];
+            int r = atomic_load(&cl->playing) ? 2 : cl->link_play ? 1 : 0;
+            if (r > rank) { rank = r; pick = sc; }
+        }
+        for (int sc = 0; sc < s->scene_count; ++sc)     /* the others in this channel: just remember their state */
+            if (sc != pick && link_member(s, c, sc, id)) s->channels[c].clips[sc].link_play = atomic_load(&s->channels[c].clips[sc].playing);
+        if (pick >= 0) { mc[n] = c; ms[n] = pick; ++n; }
+    }
+    int started = -1, stopped = -1, playing = 0;
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+        bool p = atomic_load(&cl->playing);
+        if (p) ++playing;
+        if (p && !cl->link_play && started < 0) started = i;
+        if (!p && cl->link_play && !atomic_load(&cl->paused) && atomic_load(&cl->ql_state) == 0 && stopped < 0) stopped = i;
+    }
+    if (stopped >= 0 && playing > 0 && started < 0) {          /* one stopped -> all of them stop */
+        for (int i = 0; i < n; ++i) {
+            Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+            if (atomic_load(&cl->playing) && atomic_load(&cl->ql_state) == 0) clip_stop(cl);
+        }
+    } else if (started >= 0) {                                 /* one started some other way -> the others follow it */
+        Clip *a = &s->channels[mc[started]].clips[ms[started]];
+        size_t pos = atomic_load(&a->position);
+        int oc[MAX_CHANNELS], os[MAX_CHANNELS], k = 0;
+        for (int i = 0; i < n; ++i) {
+            Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+            if (i == started || atomic_load(&cl->playing) || atomic_load(&cl->ql_state) != 0) continue;
+            oc[k] = mc[i]; os[k] = ms[i]; ++k;
+        }
+        if (k > 0) link_start_now(s, oc, os, k, pos);
+    }
+    for (int i = 0; i < n; ++i) {
+        Clip *cl = &s->channels[mc[i]].clips[ms[i]];
+        cl->link_play = atomic_load(&cl->playing);
+    }
+}
+

@@ -30,7 +30,7 @@ This manual goes from the first start to the details. The full list of keys is a
 | Scene column (left) | Play a whole scene (▶ on the scene button), add scenes (+) |
 | Channels | The cells; the channel header (name, ● record arm); below: fader, pan, SOLO, MUTE, output |
 | Master (right) | The master fader and meters |
-| Library (`L`) | Your folders; drag a file onto a cell |
+| Library (`L`, or the folder button at the top left) | Your folders; drag a file onto a cell |
 | Bottom panel | The waveform of the selected audio clip, or the MIDI editor of a MIDI clip |
 
 ## 3. Clips and scenes
@@ -44,6 +44,13 @@ This manual goes from the first start to the details. The full list of keys is a
 - **Launch quantization** (top left, e.g. "Launch: 1 Bar"): clips and scenes start on the next beat / bar.
 - **Loop**: the LOOP button (or the yellow loop bar in the waveform).
 - **Move a clip**: drag it to another cell. **Copy / paste**: `Ctrl+C`, `Ctrl+V`.
+- **Linked clips** (different clips in different channels, e.g. vocals + instrumental): mark them with `Ctrl` + click,
+  right click one → **Link the N Marked Clips**. They start, stop and jump together and share the markers, the loop,
+  WARP and the tempo line; the cuts, gain and pan stay their own.
+- **Linked copy**: `Ctrl+C`, then `Ctrl+Shift+V` (or right click a cell → Paste as Linked Copy). The copies stay one clip:
+  cuts, markers, loop, WARP and tempo, gain, pan, pitch, the tempo line and the surround path change in all of them.
+  A jump in one (double click on the ruler) moves the others that are playing. A small chain in the corner marks them;
+  right click → **Unlink** makes one independent.
 - **Rename**: `Ctrl+R`. **Colour**: right click → Color….
 - **Queue** (QUEUE button): clips play one after another with a crossfade.
 
@@ -58,6 +65,14 @@ This manual goes from the first start to the details. The full list of keys is a
   when the pitch changes.
 - **Tempo** (BPM above the waveform): drag to change; **double click** = type a number;
   **`Ctrl` + double click** = back to the clip's own (detected) tempo. **WARP** fits the clip to the master BPM.
+- **Tempo lane** (the **Tempo** button above the waveform): the clip's own tempo over its time, under the waveform.
+- **The waveform's height** is the clip's real level (with its Gain); almost silent parts get a small minimum height.
+  Click = a point, drag = move it (snaps to the beats, `Shift` = free), right click or double click = delete,
+  wheel = ±1 BPM (`Shift`: 0.1), **Clear** = remove the line. A clip with a line plays at it (WARP goes on by itself)
+  instead of the master tempo.
+- **The project tempo line**: Play → **Tempo Automation...** (or right click the BPM in the top bar). The master tempo
+  follows the line while clips play (bar 1 = the first launched clip); **Repeat every N bars** starts it again.
+  The BPM field has an orange frame and an "A" while it is on; typing a tempo switches it off.
 - **Separate** (right click a clip, 64-bit only): vocals, drums, bass, guitar, piano – each part gets its own level,
   mute and solo under the waveform.
 
@@ -91,9 +106,16 @@ This manual goes from the first start to the details. The full list of keys is a
 
 ## 7. Recording
 
-1. Arm a channel: the **●** in its header (right click it: which input, monitoring).
+1. Arm a channel: the **●** in its header. The input: the **◂ In 1-2** button under the channel's output (or right
+   click the ●), or all channels at once in **Routing → Inputs** (also the MIDI input of instrument channels).
+   The meter of an armed channel shows the input; while a channel records, its other cells are stop squares again.
 2. Click an empty cell: recording starts on the next bar. The cell shows a **■** – click it to stop (on the bar).
 3. While recording, the bottom panel shows the waveform growing (or the notes, for MIDI).
+
+**PipeWire graph mode** (Edit → Audio, the same option that shows the outputs in Patchance): every channel also has its
+own inputs **"<name> In L / In R"** in Patchance / qpwgraph. While the channel is armed, Q-LiM links the input chosen
+in the ● menu to them; anything else you connect there (a microphone, another program) is recorded and monitored too.
+A change made in Patchance comes back to the menu ("Custom inputs"); **Nothing from the card** = only what you connect.
 
 ## 8. Surround
 
@@ -140,8 +162,10 @@ Right click a clip or a scene → Export: **one multichannel file** or **a file 
 
 ## 9. Playing a show
 
-- **Scene transitions** (top bar): **Next ▶** fades to the next scene over the time next to it; **◀** goes back;
-  **AUTO** stops all fades where they are (take over by hand). Right click a scene: "Fade to This Scene".
+- **Scene transitions** (top bar): **Next ▶** fades to the scene right after the one that plays, over the time next
+  to it; **◀** to the one right before it. Nothing plays: the marked scene (or the scene of the marked clip). An empty
+  scene (only stop buttons / notes) fades everything out, and the next Next / ◀ goes on from that place (unless you
+  mark something else). **AUTO** stops all fades where they are (take over by hand). Right click a scene: "Fade to This Scene".
 - **Launch at a clock time**: right click a clip or a scene → **Launch at Time…** (e.g. 21:30:00, once or daily).
   Play → **Launches at a Time…** lists them all.
 - **Loudness** (Play → Loudness…): every clip at the same loudness (e.g. -14 LUFS).
@@ -190,6 +214,9 @@ Things go wrong on stage even with good software. Prepare:
 | A cell (instrument channel) | double click | new MIDI clip |
 | An empty cell | double click | a note |
 | ● on a channel | right click | input and monitoring |
+| A clip | `Ctrl+C`, then `Ctrl+Shift+V` | a linked copy |
+| BPM in the top bar | right click | the project tempo line |
+| Tempo lane point | right click / wheel | delete / ±1 BPM |
 | A plugin knob | right click | MIDI Learn / Forget |
 | A Speaker Map wire | right click | remove it |
 | A surround path point | right click | delete it |

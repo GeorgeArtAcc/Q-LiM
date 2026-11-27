@@ -252,13 +252,14 @@ static void pw_render(float *out, uint32_t frames, int ch, void *user)
 }
 
 /* graph mode: the channels (PipeWire's RT thread) */
-static void pwg_channels(float *const *outs, int nouts, uint32_t frames, void *user)
+static void pwg_channels(float *const *outs, int nouts, const float *const *ins, int nins, uint32_t frames, void *user)
 {
     (void)user;
     atomic_fetch_add_explicit(&g_cb_count, 1u, memory_order_relaxed);
     uint64_t t0 = dsp_meter_now_ns();
-    pw_input(frames);
+    mixer_set_channel_inputs(ins, nins, frames);          /* 2.2: every channel's own In L/R */
     mixer_render_channels(g_session, outs, nouts, frames);
+    mixer_set_channel_inputs(NULL, 0, 0);
     dsp_meter_end(t0, frames, g_config.sample_rate);
 }
 
@@ -1463,10 +1464,14 @@ bool audio_graph_poll(void)
     if (!g_use_pw || !g_use_graph || !g_session || atomic_load(&g_lost)) return false;
     Session *s = g_session;
     static PwbRoute routes[MAX_CHANNELS];
+    static PwbInRoute ins[MAX_CHANNELS], ins0[MAX_CHANNELS];   /* 2.2: the channels' inputs */
     int n = graph_names();
     for (int i = 0; i < n; ++i) {
         routes[i].l = session_route_get(s, i, 0);
         routes[i].r = session_route_get(s, i, 1);
+        session_get_rec_input_masks(s, i, &ins[i].l, &ins[i].r);
+        ins[i].active = session_is_armed(s, i);
+        ins0[i] = ins[i];
     }
     PwbRoute m = { session_master_route_get(s, 0), session_master_route_get(s, 1) };
     PwbRoute m0 = m;
@@ -1480,8 +1485,10 @@ bool audio_graph_poll(void)
             for (int sc = 0; sc < s->scene_count; ++sc)
                 if (atomic_load(&s->channels[c].clips[sc].playing)) { quiet = false; break; }
     }
-    int r = pwb_graph_sync(n, g_names, routes, &m, quiet);
+    int r = pwb_graph_sync(n, g_names, routes, &m, ins, quiet);
     if (r == 1) {
+        for (int i = 0; i < n; ++i)                                   /* 2.2: an input changed in Patchance */
+            if (ins[i].l != ins0[i].l || ins[i].r != ins0[i].r) session_set_rec_input_masks(s, i, ins[i].l, ins[i].r);
         for (int i = 0; i < n; ++i) {
             if (routes[i].l != session_route_get(s, i, 0)) session_route_set(s, i, 0, routes[i].l);
             if (routes[i].r != session_route_get(s, i, 1)) session_route_set(s, i, 1, routes[i].r);

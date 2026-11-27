@@ -74,6 +74,8 @@ void        stream_close(ClipStream *s);    /* the audio thread must not use it 
 size_t      stream_frames(const ClipStream *s);
 bool        stream_start(ClipStream *s, size_t from);   /* STREAM_FROM_START = start_marker; false = out of memory */
 void        stream_invalidate_preroll(ClipStream *s);   /* call when start_marker changes */
+void        stream_hold(ClipStream *s, bool on);        /* 2.2: silent and standing still (linked clips wait for each other) */
+bool        stream_ready(const ClipStream *s);          /* 2.2: after stream_start: its audio is there (preroll or the disk) */
 /* changing the length (cutting the clip, step 27). ONLY while streams_lock() is held. */
 void        stream_set_total_nolock(ClipStream *s, size_t total);
 void        streams_trim_idle(double idle_sec);

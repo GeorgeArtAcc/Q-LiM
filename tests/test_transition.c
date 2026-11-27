@@ -86,7 +86,7 @@ int main(void)
     free(o);
 
     /* 1) next: scene 2 is empty -> scene 3; 1 s equal-power transition */
-    CHECK(session_transition_next(s) == 0 && session_current_scene(s) == 2, "next = scene 3 (the empty scene 2 is skipped)");
+    CHECK(session_transition_to(s, 2) == 0 && session_current_scene(s) == 2, "fade to scene 3");
     o = run(1.4, &n);
     double a0 = amp(o, 0, 2400, 500), b0 = amp(o, 0, 2400, 1500);
     double am = amp(o, 21600, 4800, 500), bm = amp(o, 21600, 4800, 1500);     /* around 0.5 s */
@@ -123,11 +123,31 @@ int main(void)
     o = run(0.8, &n);
     CHECK(amp(o, n - 4800, 4800, 1500) > 0.29 && amp(o, n - 4800, 4800, 3000) < 0.003, "scene 3 is back (%.3f)", amp(o, n - 4800, 4800, 1500));
     free(o);
-    CHECK(session_transition_back(s) == 0 && session_current_scene(s) == 0, "back again = scene 1");
+    CHECK(session_transition_back(s) == 3 && session_current_scene(s) == 1, "back again = scene 2: it is empty -> everything fades out");
+    o = run(0.8, &n);
+    CHECK(amp(o, n - 4800, 4800, 1500) < 0.003 && amp(o, n - 4800, 4800, 500) < 0.003, "silence (%.4f)", amp(o, n - 4800, 4800, 1500));
+    CHECK(!atomic_load(&s->channels[1].clips[2].playing), "and scene 3 has stopped");
+    free(o);
+    CHECK(session_scene_step(s, -1, -1) == 0 && session_current_scene(s) == 0,
+          "back from the remembered empty scene 2 = scene 1 (the mark is the same as when it faded out)");
     o = run(0.8, &n);
     CHECK(amp(o, n - 4800, 4800, 500) > 0.29 && amp(o, n - 4800, 4800, 1500) < 0.003, "scene 1 plays again (%.3f)", amp(o, n - 4800, 4800, 500));
     free(o);
     CHECK(session_transition_back(s) == 2, "nothing more to go back to");
+    /* 2.2.2: nothing plays -> the marked scene itself; after an empty scene -> next to it, unless something else is marked */
+    session_stop_all(s);
+    o = run(0.2, &n); free(o);
+    CHECK(session_scene_step(s, 1, 2) == 0 && session_current_scene(s) == 2, "nothing plays, scene 3 marked: Next plays scene 3 itself");
+    o = run(0.6, &n); free(o);
+    CHECK(session_scene_step(s, -1, 2) == 3 && session_current_scene(s) == 1, "Back from scene 3 = the empty scene 2 (fades out)");
+    o = run(0.6, &n); free(o);
+    CHECK(session_scene_step(s, 1, 2) == 0 && session_current_scene(s) == 2, "Next from the remembered scene 2 = scene 3");
+    o = run(0.6, &n); free(o);
+    CHECK(session_scene_step(s, -1, 0) == 3, "Back to the empty scene 2 again");
+    o = run(0.6, &n); free(o);
+    CHECK(session_scene_step(s, 1, 3) == 0 && session_current_scene(s) == 3, "another scene marked (4): Next plays the marked one, not 3");
+    o = run(0.6, &n); free(o);
+    CHECK(session_scene_step(s, 1, 0) == 2 && session_current_scene(s) == 3, "Next after the last scene: nothing (scene 4 goes on)");
     /* a manual launch in the middle of a fade: full level at once (the fade is cancelled) */
     session_set_transition_sec(s, 3.0f);
     session_transition_to(s, 2);

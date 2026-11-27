@@ -615,9 +615,22 @@ void ui_clipboard_set_mc(int mode, int out, const char *orig)
 }
 void ui_clipboard_mc_next(void) { session_load_mc_next(g_clip_mc, g_clip_mc_out, g_clip_mc_orig); }
 
+static int g_clip_src_ch = -1, g_clip_src_sc = -1;   /* 2.2: where the copy came from (linked copies) */
+void ui_clipboard_set_source(int ch, int scene) { g_clip_src_ch = ch; g_clip_src_sc = scene; }
+bool ui_clipboard_link_source(Session *s, int *ch, int *scene)
+{
+    if (!s || !g_clip_has || g_clip_src_ch < 0 || g_clip_src_ch >= s->channel_count || g_clip_src_sc < 0 || g_clip_src_sc >= MAX_SCENES) return false;
+    const Clip *cl = &s->channels[g_clip_src_ch].clips[g_clip_src_sc];
+    if (!atomic_load(&cl->has_clip) || atomic_load(&cl->is_note) || atomic_load(&cl->is_midi) || strcmp(cl->path, g_clip_path) != 0) return false;
+    if (ch) *ch = g_clip_src_ch;
+    if (scene) *scene = g_clip_src_sc;
+    return true;
+}
+
 void ui_clipboard_copy_clip(const char *path, const char *name)
 {
     if (!path) return;
+    g_clip_src_ch = g_clip_src_sc = -1;
     ui_clipboard_set_edits(NULL);
     ui_clipboard_set_mc(0, 0, NULL);
     snprintf(g_clip_path, sizeof(g_clip_path), "%s", path);
@@ -1355,7 +1368,10 @@ void ui_text_input_end(bool accepted)
         char *endp = NULL;
         float v = strtof(tmp, &endp);
         if (endp == tmp || !(v > 0.0f)) return;            /* empty/invalid -> nothing changes */
-        if (kind == 1) session_set_tempo(g_ui_session, v);
+        if (kind == 1) {
+            if (session_get_tempo_auto_on(g_ui_session)) { session_set_tempo_auto_on(g_ui_session, false); ui_flash_message("Tempo automation off"); }   /* 2.2 */
+            session_set_tempo(g_ui_session, v);
+        }
         else if (kind == 3) {                                /* queue crossfade (seconds) */
             if (v < XF_SEC_MIN) v = XF_SEC_MIN;
             if (v > XFADE_MAX_SEC) v = XFADE_MAX_SEC;
@@ -1737,6 +1753,22 @@ static int ctx_menu_build(Session *s, CtxItem *items, int max_items)
         items[n++] = (CtxItem){ "Cut", UI_ACTION_CUT_CLIP, true, false };
         items[n++] = (CtxItem){ "Copy", UI_ACTION_COPY_CLIP, true, false };
         items[n++] = (CtxItem){ "Paste", UI_ACTION_PASTE, g_clip_has, false };
+        {   /* 2.2: linked copies */
+            int lc_, ls_;
+            bool lok = ui_clipboard_link_source(s, &lc_, &ls_) && !(lc_ == g_ctx_ch && ls_ == g_ctx_scene);
+            if (lok) items[n++] = (CtxItem){ "Paste as Linked Copy", UI_ACTION_PASTE_LINKED, true, false };
+            if (s && g_cmark_n >= 2) {                         /* the marked clips (Ctrl + click) -> one group */
+                static char ll[48];
+                snprintf(ll, sizeof ll, "Link the %d Marked Clips", g_cmark_n);
+                items[n++] = (CtxItem){ ll, UI_ACTION_LINK_MARKED, true, false };
+            }
+            int nl = s && g_ctx_ch >= 0 && g_ctx_scene >= 0 ? session_clip_link_count(s, g_ctx_ch, g_ctx_scene) : 0;
+            if (nl >= 2) {
+                static char ul[48];
+                snprintf(ul, sizeof ul, "Unlink (one of %d linked clips)", nl);
+                items[n++] = (CtxItem){ ul, UI_ACTION_UNLINK, true, false };
+            }
+        }
         break;
 
     case CTX_EMPTY: {
@@ -1745,6 +1777,8 @@ static int ctx_menu_build(Session *s, CtxItem *items, int max_items)
         items[n++] = (CtxItem){ "New Note", UI_ACTION_NEW_NOTE, true, false };
         items[n++] = (CtxItem){ NULL, UI_ACTION_NONE, false, true };
         items[n++] = (CtxItem){ "Paste", UI_ACTION_PASTE, g_clip_has, false };
+        if (ui_clipboard_link_source(s, NULL, NULL))                                           /* 2.2 */
+            items[n++] = (CtxItem){ "Paste as Linked Copy", UI_ACTION_PASTE_LINKED, true, false };
         break;
     }
 
@@ -1785,8 +1819,8 @@ static void ctx_menu_draw(Session *s, int screen_w, int screen_h)
 {
     if (!g_ctx_open) return;
 
-    CtxItem items[16];
-    int n = ctx_menu_build(s, items, 16);
+    CtxItem items[24];
+    int n = ctx_menu_build(s, items, 24);
     if (n == 0) {
         ctx_menu_close();
         return;
@@ -1913,6 +1947,36 @@ static void ctx_menu_draw(Session *s, int screen_w, int screen_h)
         }
         if (it->action == UI_ACTION_UNSEPARATE) {
             if (s && session_clip_set_stems(s, g_ctx_ch, g_ctx_scene, NULL, NULL) == 0) ui_flash_message("The clip plays its original file again");
+            ctx_menu_close();
+            return;
+        }
+        if (it->action == UI_ACTION_LINK_MARKED) {            /* 2.2: the marked clips start, stop, jump together */
+            if (s) {
+                int lc[MAX_CHANNELS], ls[MAX_CHANNELS], n = 0, src = 0;
+                bool bad = false, other = false;
+                for (int c = 0; c < s->channel_count; ++c)
+                    for (int k = 0; k < s->scene_count; ++k) {
+                        if (!cmark_get(c, k)) continue;
+                        const Clip *cl = &s->channels[c].clips[k];
+                        if (!atomic_load(&cl->has_clip) || atomic_load(&cl->is_note) || atomic_load(&cl->is_midi)) { other = true; continue; }
+                        for (int j = 0; j < n; ++j) if (lc[j] == c) bad = true;
+                        if (n < MAX_CHANNELS) { if (c == g_ctx_ch && k == g_ctx_scene) src = n; lc[n] = c; ls[n] = k; ++n; }
+                    }
+                if (bad) ui_flash_message("Only one clip per channel can be linked - mark clips in different channels");
+                else if (n < 2) ui_flash_message("Mark at least two audio clips (Ctrl + click) in different channels");
+                else if (session_link_group(s, lc, ls, n, src) == 0) {
+                    char m[160];
+                    snprintf(m, sizeof m, "%d clips linked: they start, stop and jump together, with the same markers, loop and tempo%s",
+                             n, other ? " (notes / MIDI clips left out)" : "");
+                    ui_flash_message(m);
+                    cmark_clear();
+                }
+            }
+            ctx_menu_close();
+            return;
+        }
+        if (it->action == UI_ACTION_UNLINK) {                 /* 2.2 */
+            if (s) { session_unlink_clip(s, g_ctx_ch, g_ctx_scene); ui_flash_message("Unlinked - this clip is on its own now"); }
             ctx_menu_close();
             return;
         }

@@ -350,6 +350,12 @@ void draw_clip_cell(Session *s, int ch, int scene,
     /* the frame of the selected cell is drawn ON TOP, so it also covers the Play/Stop button (otherwise it goes under it) */
     if (g_selected_ch == ch && g_selected_scene == scene && !g_ch_focus && !atomic_load(&cl0->is_note))
         DrawRectangleRoundedLines((Rectangle){ x, y, w, h }, R_CELL, 2, g_theme.selection);
+    if (real_clip && cl0->link_id > 0 && w > 60 && h >= 16) {   /* 2.2: a linked copy - a small chain in the corner */
+        Color lc = { 255, 170, 60, 230 };
+        float cx = x + w - 17, cy = y + 4;
+        DrawRectangleRoundedLines((Rectangle){ cx, cy, 8, 5 }, 2.5f, 1.2f, lc);
+        DrawRectangleRoundedLines((Rectangle){ cx + 5, cy + 3, 8, 5 }, 2.5f, 1.2f, lc);
+    }
     {   /* 1.1: the clip waits for the next beat/bar - it blinks (stop: red) */
         int qs = session_clip_launch_state(s, ch, scene);
         if (qs) {
@@ -503,7 +509,9 @@ static void draw_clip_cell_impl(Session *s, int ch, int scene,
         DrawRectangleRounded(btn_rect, R_CELL, empty_btn);
         DrawRectangleRoundedLines(btn_rect, R_CELL, 1, g_theme.text_dim);
 
-        bool armed_ch = session_is_armed(s, ch);           /* 1.4: an armed channel: a record circle instead of stop */
+        /* 1.4: an armed channel: a record circle instead of stop. 2.1: only until it records - one take per channel,
+         * the other cells are normal again and their square stops the take (and the loop after it) */
+        bool armed_ch = session_is_armed(s, ch) && !session_ch_recording(s, ch);
         if (armed_ch) {
             DrawCircleV(c, btn_size * (sq_hov ? 0.26f : 0.22f), sq_hov ? (Color){ 255, 80, 70, 255 } : (Color){ 200, 50, 45, 255 });
         } else {
@@ -528,6 +536,7 @@ static void draw_clip_cell_impl(Session *s, int ch, int scene,
         if (CheckCollisionPointRec(mouse, btn_rect) &&
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !g_drag_active
             && !g_ctx_open && !g_ti_active && !g_audio_dlg_open) {
+            session_rec_stop_channel(s, ch);                /* 2.1 */
             for (int sc = 0; sc < s->scene_count; ++sc) {
                 Clip *other = &s->channels[ch].clips[sc];
                 if (atomic_load(&other->has_clip)) {
@@ -953,7 +962,7 @@ void ui_rec_click(Session *s, int ch, int sc)
     char err[200] = "";
     bool midi = fxchain_has_instrument(s, ch);
     int st = session_rec_state(s, ch, sc, NULL);
-    if (st == REC_IDLE && !midi && audio_input_channels() <= 0) {
+    if (st == REC_IDLE && !midi && audio_input_channels() <= 0 && !audio_graph_active()) {   /* 2.2: graph: In L/R anyway */
         ui_flash_message("No audio input: choose a sound card with inputs in Edit > Audio (or arm an instrument channel to record MIDI)");
         return;
     }
@@ -997,16 +1006,23 @@ void draw_rec_input_menu(Session *s)
     Channel *chp = &s->channels[g_rin_ch];
     int nin = audio_input_channels();
     bool midi = fxchain_has_instrument(s, g_rin_ch);
-    char items[40][48]; int kind[40], val[40]; int n = 0;
-    if (midi) { snprintf(items[n], 48, "Records MIDI (instrument channel)"); kind[n] = -1; val[n++] = 0; }
-    else if (nin <= 0) { snprintf(items[n], 48, "No audio input (Edit > Audio)"); kind[n] = -1; val[n++] = 0; }
+    char items[44][56]; int kind[44], val[44]; int n = 0;
+    bool graph = audio_graph_active();                       /* 2.2: every channel has its own In L/R in Patchance */
+    if (midi) { snprintf(items[n], 56, "Records MIDI (input: Routing > Inputs)"); kind[n] = -1; val[n++] = 0; }
+    else if (nin <= 0 && !graph) { snprintf(items[n], 56, "No audio input (Edit > Audio)"); kind[n] = -1; val[n++] = 0; }
     else {
-        for (int i = 0; i + 1 < nin && n < 16; i += 2) { snprintf(items[n], 48, "Inputs %d + %d (stereo)", i + 1, i + 2); kind[n] = 1; val[n++] = i; }
-        for (int i = 0; i < nin && n < 34; ++i) { snprintf(items[n], 48, "Input %d (mono)", i + 1); kind[n] = 0; val[n++] = i; }
+        for (int i = 0; i + 1 < nin && n < 16; i += 2) { snprintf(items[n], 56, "Inputs %d + %d (stereo)", i + 1, i + 2); kind[n] = 1; val[n++] = i; }
+        for (int i = 0; i < nin && n < 34; ++i) { snprintf(items[n], 56, "Input %d (mono)", i + 1); kind[n] = 0; val[n++] = i; }
+        if (graph) {
+            snprintf(items[n], 56, "Nothing from the card (only Patchance)"); kind[n] = 4; val[n++] = -1;
+            if (atomic_load(&chp->in_custom)) { snprintf(items[n], 56, "Custom inputs (set in Patchance)"); kind[n] = -1; val[n++] = 0; }
+            snprintf(items[n], 56, "Patchance: \"%s In L/R\"", chp->name[0] ? chp->name : "Ch"); kind[n] = -1; val[n++] = 0;
+        }
     }
-    snprintf(items[n], 48, "Monitor: %s", atomic_load(&chp->monitor) ? "ON (hear the input)" : "off"); kind[n] = 2; val[n++] = 0;
-    snprintf(items[n], 48, "%s", session_is_armed(s, g_rin_ch) ? "Disarm" : "Arm for recording"); kind[n] = 3; val[n++] = 0;
-    const float W = 250, RH = 22;
+    snprintf(items[n], 56, "Monitor: %s", atomic_load(&chp->monitor) ? "ON (hear the input)" : "off"); kind[n] = 2; val[n++] = 0;
+    snprintf(items[n], 56, "%s", session_is_armed(s, g_rin_ch) ? "Disarm" : "Arm for recording"); kind[n] = 3; val[n++] = 0;
+    float W = 250; const float RH = 22;
+    for (int i = 0; i < n; ++i) { float tw = (float)ui_text_w(items[i], 13) + 30.0f; if (tw > W) W = tw; }   /* 2.2: long lines */
     float H = n * RH + 8;
     float px = g_rin_pos.x, py = g_rin_pos.y + 6;
     if (px + W > GetScreenWidth() - 4) px = GetScreenWidth() - 4 - W;
@@ -1023,13 +1039,16 @@ void draw_rec_input_menu(Session *s)
     bool cst = atomic_load(&chp->rec_in_stereo);
     for (int i = 0; i < n; ++i) {
         Rectangle ir = { px + 2, py + 4 + i * RH, W - 4, RH };
-        bool cur = (kind[i] == 1 && cst && val[i] == cf) || (kind[i] == 0 && !cst && val[i] == cf);
+        bool cust = atomic_load(&chp->in_custom);
+        bool cur = !cust && ((kind[i] == 1 && cst && val[i] == cf) || (kind[i] == 0 && !cst && val[i] == cf) || (kind[i] == 4 && cf < 0));
+        if (cust && kind[i] == -1 && strncmp(items[i], "Custom", 6) == 0) cur = true;
         bool hov = kind[i] >= 0 && CheckCollisionPointRec(m, ir);
         if (hov) DrawRectangleRec(ir, g_theme.cell_hover);
         if (cur) DrawCircleV((Vector2){ ir.x + 9, ir.y + RH / 2 }, 3, g_theme.selection);
         ui_text(items[i], (int)ir.x + 18, (int)ir.y + 4, 13, kind[i] < 0 ? g_theme.text_dim : g_theme.text);
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !g_rin_just) {
             if (kind[i] == 1 || kind[i] == 0) session_set_rec_input(s, g_rin_ch, val[i], kind[i] == 1);
+            else if (kind[i] == 4) session_set_rec_input(s, g_rin_ch, -1, cst);
             else if (kind[i] == 2) session_set_monitor(s, g_rin_ch, !atomic_load(&chp->monitor));
             else if (kind[i] == 3) session_toggle_arm(s, g_rin_ch);
             g_rin_ch = -1;
@@ -1701,6 +1720,41 @@ void draw_channel_footer(Session *s, int ch,
         float ry = mute_y + btn_h + 6;
         if (ry + 20 <= y + h - 2)
             rt_button(s, ch, (Rectangle){ col_x, ry, col_w, 20 }, 11);
+        /* 2.1: the input (what it records / plays from), like the output above - as in Bitwig */
+        float iy = ry + 24;
+        if (iy + 20 <= y + h - 2) {
+            Rectangle ir = { col_x, iy, col_w, 20 };
+            Channel *cp = &s->channels[ch];
+            char lb[24];
+            bool inst = fxchain_has_instrument(s, ch);
+            if (inst) {
+                int md = atomic_load(&cp->midi_in_mode);
+                snprintf(lb, sizeof lb, "%s", md == 1 ? "All MIDI" : md == 2 ? cp->midi_in_dev : "MIDI");
+            } else if (audio_input_channels() <= 0 && !audio_graph_active()) snprintf(lb, sizeof lb, "No input");
+            else if (atomic_load(&cp->in_custom)) snprintf(lb, sizeof lb, "Custom");             /* 2.2: set in Patchance */
+            else if (atomic_load(&cp->rec_in_first) < 0) snprintf(lb, sizeof lb, "Patchance");    /* 2.2: nothing from the card */
+            else {
+                int f = atomic_load(&cp->rec_in_first);
+                if (atomic_load(&cp->rec_in_stereo)) snprintf(lb, sizeof lb, "In %d-%d", f + 1, f + 2);
+                else snprintf(lb, sizeof lb, "In %d", f + 1);
+            }
+            Vector2 mm = GetMousePosition();
+            bool hov = CheckCollisionPointRec(mm, ir) && !g_midi_learn_mode;
+            Color bg = g_theme.bg;
+            if (hov) { bg.r = (unsigned char)(bg.r + 25); bg.g = (unsigned char)(bg.g + 25); bg.b = (unsigned char)(bg.b + 25); }
+            DrawRectangleRounded(ir, R_SMALL, bg);
+            DrawRectangleRoundedLines(ir, R_SMALL, 1, session_is_armed(s, ch) ? (Color){ 220, 70, 60, 255 } : g_theme.text_dim);
+            int fs = 11;
+            while (ui_text_w(lb, fs) > ir.width - 14 && strlen(lb) > 3) lb[strlen(lb) - 1] = 0;
+            float ax = ir.x + 9, ay = ir.y + ir.height / 2;       /* an arrow pointing in */
+            DrawTriangle((Vector2){ ax, ay - 3 }, (Vector2){ ax - 5, ay }, (Vector2){ ax, ay + 3 }, g_theme.text);
+            int tw = ui_text_w(lb, fs);
+            ui_text(lb, (int)(ir.x + 11 + (ir.width - 11 - tw) / 2), (int)(ir.y + (ir.height - fs) / 2), fs, g_theme.text);
+            if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !g_ctx_open && !g_ti_active && !g_audio_dlg_open) {
+                if (inst) ui_open_routing_inputs();
+                else { g_rin_ch = ch; g_rin_pos = (Vector2){ ir.x, ir.y + ir.height - 6 }; g_rin_just = true; }
+            }
+        }
     }
 
     // ===== Fader =====

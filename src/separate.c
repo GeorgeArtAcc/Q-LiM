@@ -29,7 +29,8 @@
 extern char **environ;
 #endif
 
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(_WIN32) || defined(__GLIBC__))
+#if (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)) && \
+    (defined(_WIN32) || defined(__GLIBC__) || defined(__APPLE__))      /* 2.3: also ARM64 (Windows, Linux) and macOS */
 #define SEP_ARCH_OK 1
 #else
 #define SEP_ARCH_OK 0                     /* 32-bit, musl (Alpine): ONNX Runtime has no build for it */
@@ -46,12 +47,28 @@ extern char **environ;
 #define ORT_SIZE    0                     /* (not pinned: checked by loading it, the package comes over https from nuget.org) */
 #define ORT_SHA     ""
 #define ORT_MB      100.0                 /* about (the package has every platform in it; only ~8-12 MB of it is kept) */
-#ifdef _WIN32
+#if defined(_WIN32)
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define ORT_MEMBER  "runtimes/win-arm64/native/onnxruntime.dll"
+#else
 #define ORT_MEMBER  "runtimes/win-x64/native/onnxruntime.dll"
+#endif
 #define ORT_LIB     "onnxruntime.dll"
 #define HELPER_EXE  "qlim-separate.exe"
+#elif defined(__APPLE__)                  /* 2.3: macOS (Apple Silicon / Intel) */
+#if defined(__aarch64__)
+#define ORT_MEMBER  "runtimes/osx-arm64/native/libonnxruntime.dylib"
+#else
+#define ORT_MEMBER  "runtimes/osx-x64/native/libonnxruntime.dylib"
+#endif
+#define ORT_LIB     "libonnxruntime." ORT_VER ".dylib"
+#define HELPER_EXE  "qlim-separate"
+#else
+#if defined(__aarch64__)
+#define ORT_MEMBER  "runtimes/linux-arm64/native/libonnxruntime.so"
 #else
 #define ORT_MEMBER  "runtimes/linux-x64/native/libonnxruntime.so"
+#endif
 #define ORT_LIB     "libonnxruntime.so." ORT_VER
 #define HELPER_EXE  "qlim-separate"
 #endif
@@ -789,7 +806,7 @@ static int unpack_runtime(SepJob *j, const char *arch, const char *d, const char
     (void)lib;
 #else
     char tmp[1200];
-    snprintf(tmp, sizeof tmp, "%s/libonnxruntime.so", d);          /* (the name inside the package) */
+    snprintf(tmp, sizeof tmp, "%s/%s", d, strrchr(ORT_MEMBER, '/') + 1);   /* (the name inside the package) */
     remove(tmp);
     const char *unz[] = { "unzip", "-o", "-j", "-q", arch, ORT_MEMBER, "-d", d, NULL };
     rc = run_wait(j, unz, log, NULL, NULL);

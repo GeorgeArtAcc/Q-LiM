@@ -8,6 +8,8 @@
 #include "separate.h"
 #include "schedule.h"
 #include "outx.h"
+#include "fxchain.h"
+#include "midi.h"
 #include "mcfile.h"
 #include "wav.h"
 static int g_sm_src;   /* 2.0: the Speaker Map (below): 0 = the clip's file channels, 1 = the surround speakers */
@@ -84,7 +86,9 @@ static bool   g_routing_hdrag = false;   /* the horizontal bar is being dragged 
 static bool   g_painting = false;
 static bool   g_paint_val = false;
 
+static int  g_routing_page = 0;                 /* 2.1: 0 = outputs, 1 = inputs */
 void ui_open_routing(void)  { g_routing_open = true; g_routing_t = GetTime(); g_routing_scroll = 0.0f; g_routing_hcol = 0; g_routing_hdrag = false; g_painting = false; }
+void ui_open_routing_inputs(void) { ui_open_routing(); g_routing_page = 1; }
 
 static int hw_outputs(void)
 {
@@ -131,8 +135,237 @@ static void route_set_bit(Session *s, int row_ch, int side, int col, bool on)
     }
 }
 
+/* ===== 2.1: Routing > Inputs - what every channel records / plays from =====
+ * Audio: the sound card's input(s) of the channel (one = mono, copied to L and R; two = stereo). The same setting as
+ * the right click on the record button. MIDI (instrument channels): "when selected" = as before (the selected channel
+ * plays the keyboards), or "all devices" / one device, always - so two keyboards can play two instruments. */
+static int  g_rim_ch = -1;                      /* the MIDI-device menu is open for this channel */
+static Vector2 g_rim_pos;
+static bool g_rim_just;
+static float g_rin_scroll = 0.0f;
+
+static void routing_tabs(int dx, int dy, int dlg_w)
+{
+    const char *names[2] = { "Outputs", "Inputs" };
+    for (int i = 0; i < 2; ++i) {
+        Rectangle r = { (float)(dx + dlg_w - 230 + i * 106), (float)(dy + 42), 100, 26 };
+        bool on = g_routing_page == i;
+        bool hov = CheckCollisionPointRec(GetMousePosition(), r);
+        DrawRectangleRounded(r, 6.0f, on ? g_theme.selection : (hov ? g_theme.cell_hover : lighten(g_theme.panel_bg, 10)));
+        int tw = ui_text_w(names[i], 14);
+        ui_text(names[i], (int)r.x + (100 - tw) / 2, (int)r.y + 5, 14, on ? (Color){ 20, 20, 20, 255 } : g_theme.text);
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !on) { g_routing_page = i; g_rim_ch = -1; g_painting = false; }
+    }
+}
+
+static const char *midi_in_label(const Channel *c, char *buf, size_t n)
+{
+    int md = atomic_load(&c->midi_in_mode);
+    if (md == 1) snprintf(buf, n, "All MIDI devices");
+    else if (md == 2) snprintf(buf, n, "%s", c->midi_in_dev);
+    else snprintf(buf, n, "When selected");
+    return buf;
+}
+
+static void draw_routing_inputs(Session *s, int sw, int sh)
+{
+    GfxDialogBackdrop(70);
+    int nin = audio_input_channels();
+    if (nin > 64) nin = 64;
+    const int MIDI_W = 230, CH_W = 64, ST_W = 74;
+    int hp = R_PITCH;
+    int avail = sw - 80 - R_LABEL_W - ST_W - MIDI_W - CH_W - 3 * R_GAP;
+    if (nin > 0 && nin * hp > avail) hp = avail / nin;
+    if (hp < 18) hp = 18;
+    int hc = hp - 4; if (hc > R_CELL) hc = R_CELL;
+    int matrix_w = R_LABEL_W + ST_W + R_GAP + (nin > 0 ? nin : 4) * hp + R_GAP + MIDI_W + 8 + CH_W;
+    int dlg_w = matrix_w + 60;
+    if (dlg_w < 920) dlg_w = 920;
+    if (dlg_w > sw - 20) dlg_w = sw - 20;
+    int dlg_h = sh - 40; if (dlg_h > 780) dlg_h = 780;
+    int dx = (sw - dlg_w) / 2, dy = (sh - dlg_h) / 2;
+    draw_frame(dx, dy, dlg_w, dlg_h, "Routing", g_routing_t);
+    routing_tabs(dx, dy, dlg_w);
+
+    int mx0 = dx + (dlg_w - matrix_w) / 2;
+    int stx = mx0 + R_LABEL_W, inx0 = stx + ST_W + R_GAP;
+    int midx = inx0 + (nin > 0 ? nin : 4) * hp + R_GAP, chx = midx + MIDI_W + 8;
+    char info[200];
+    if (nin > 0) snprintf(info, sizeof info, "Sound card inputs: %d.   MIDI devices: %d (Edit > MIDI)", nin, midi_open_count());
+    else snprintf(info, sizeof info, "No sound card input (Edit > Audio).   MIDI devices: %d (Edit > MIDI)", midi_open_count());
+    ui_text(info, mx0, dy + 48, 13, g_theme.text_dim);
+    ui_text("Click the input a channel records. Mono / Stereo: one input, or two side by side.", mx0, dy + 66, 13, g_theme.text_dim);
+
+    int hy = dy + 96;
+    ui_text("AUDIO", stx, hy, 11, g_theme.text_dim);
+    {
+        const char *t = "SOUND CARD IN";
+        if (ui_text_w(t, 11) > midx - inx0 - 6) t = "IN";
+        ui_text(t, inx0, hy, 11, g_theme.text_dim);
+    }
+    ui_text("MIDI FROM (instruments)", midx, hy, 11, g_theme.text_dim);
+    ui_text("MIDI CH", chx, hy, 11, g_theme.text_dim);
+    int ly = hy + 16;
+    for (int i = 0; i < nin; ++i) {
+        char lb[8]; snprintf(lb, sizeof lb, "%d", i + 1);
+        int fs = hp < 20 ? 11 : 13;
+        ui_text(lb, inx0 + i * hp + (hc - ui_text_w(lb, fs)) / 2, ly, fs, g_theme.text);
+    }
+    int list_top = ly + 24, list_bot = dy + dlg_h - 70;
+    DrawLine(mx0, list_top - 6, mx0 + matrix_w, list_top - 6, g_theme.text_dim);
+
+    int nch = s->channel_count;
+    const int RH = R_ROW_H + 6;
+    float view_h = (float)(list_bot - list_top), total_h = (float)(nch * RH);
+    float max_scroll = total_h > view_h ? total_h - view_h : 0.0f;
+    Vector2 mouse = GetMousePosition();
+    bool menu_open = g_rim_ch >= 0;
+    if (!menu_open && CheckCollisionPointRec(mouse, (Rectangle){ (float)dx, (float)list_top, (float)dlg_w, view_h })) {
+        float wh = GetMouseWheelMove();
+        if (wh != 0.0f && !(mouse.x >= chx && mouse.x < chx + CH_W)) g_rin_scroll -= wh * 60.0f;
+    }
+    if (g_rin_scroll > max_scroll) g_rin_scroll = max_scroll;
+    if (g_rin_scroll < 0) g_rin_scroll = 0;
+    bool click = !menu_open && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && mouse.y >= list_top && mouse.y < list_bot;
+    bool rclick = !menu_open && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && mouse.y >= list_top && mouse.y < list_bot;
+
+    BeginScissorMode(dx, list_top, dlg_w, (int)view_h);
+    for (int ch = 0; ch < nch; ++ch) {
+        int ry = list_top + ch * RH - (int)g_rin_scroll;
+        if (ry + RH < list_top || ry > list_bot) continue;
+        Channel *c = &s->channels[ch];
+        Color cc = ui_channel_color(c->color_id);
+        bool inst = fxchain_has_instrument(s, ch);
+        char nm[64];
+        snprintf(nm, sizeof nm, "%d  %s", ch + 1, c->name);
+        while (ui_text_w(nm, 14) > R_LABEL_W - 20 && strlen(nm) > 3) nm[strlen(nm) - 1] = 0;
+        DrawRectangle(mx0, ry, 4, R_CELL, cc);
+        ui_text(nm, mx0 + 12, ry + 3, 14, g_theme.text);
+
+        /* Mono / Stereo */
+        int f = atomic_load(&c->rec_in_first);
+        bool st = atomic_load(&c->rec_in_stereo);
+        Rectangle sr = { (float)stx, (float)ry, (float)ST_W, (float)R_CELL };
+        bool sh_ = CheckCollisionPointRec(mouse, sr);
+        DrawRectangleRec(sr, sh_ ? g_theme.cell_hover : lighten(g_theme.panel_bg2, 6));
+        DrawRectangleLinesEx(sr, 1, g_theme.grid_line);
+        const char *sl = st ? "Stereo" : "Mono";
+        ui_text(sl, stx + (ST_W - ui_text_w(sl, 13)) / 2, ry + 4, 13, nin > 0 ? g_theme.text : g_theme.text_dim);
+        if (sh_ && click && nin > 0) {
+            bool ns = !st;
+            int nf = f;
+            if (ns && nf + 1 >= nin) nf = nin - 2;
+            if (nf < 0) { nf = 0; ns = false; }
+            session_set_rec_input(s, ch, nf, ns);
+        }
+        /* the inputs */
+        for (int i = 0; i < nin; ++i) {
+            Rectangle cr = { (float)(inx0 + i * hp), (float)ry, (float)hc, (float)R_CELL };
+            bool on = i == f || (st && i == f + 1);
+            bool hov = CheckCollisionPointRec(mouse, cr);
+            DrawRectangleRec(cr, g_theme.cell_empty);
+            DrawRectangleLinesEx(cr, 1, hov ? g_theme.text : g_theme.grid_line);
+            if (on) DrawRectangle((int)cr.x + 3, ry + 4, hc - 6, R_CELL - 8, inst ? lighten(g_theme.panel_bg, 40) : cc);
+            if (hov && click) {
+                int nf = i;
+                if (st && nf + 1 >= nin) nf = nin - 2;   /* the last input in stereo: take it with the one before */
+                if (nf < 0) nf = 0;
+                session_set_rec_input(s, ch, nf, st && nin >= 2);
+            }
+        }
+        /* MIDI from */
+        char ml[80];
+        midi_in_label(c, ml, sizeof ml);
+        Rectangle mr = { (float)midx, (float)ry, (float)MIDI_W, (float)R_CELL };
+        bool mh = CheckCollisionPointRec(mouse, mr);
+        DrawRectangleRec(mr, mh ? g_theme.cell_hover : lighten(g_theme.panel_bg2, 6));
+        DrawRectangleLinesEx(mr, 1, atomic_load(&c->midi_in_mode) ? cc : g_theme.grid_line);
+        while (ui_text_w(ml, 13) > MIDI_W - 28 && strlen(ml) > 3) ml[strlen(ml) - 1] = 0;
+        ui_text(ml, midx + 8, ry + 4, 13, inst ? g_theme.text : g_theme.text_dim);
+        ui_text("v", midx + MIDI_W - 16, ry + 4, 13, g_theme.text_dim);
+        if (mh && click) { g_rim_ch = ch; g_rim_pos = (Vector2){ (float)midx, (float)(ry + R_CELL + 2) }; g_rim_just = true; }
+        /* MIDI channel: click = next, right click = any, wheel = up / down */
+        int mc = atomic_load(&c->midi_in_chan);
+        Rectangle kr = { (float)chx, (float)ry, (float)CH_W, (float)R_CELL };
+        bool kh = CheckCollisionPointRec(mouse, kr);
+        DrawRectangleRec(kr, kh ? g_theme.cell_hover : lighten(g_theme.panel_bg2, 6));
+        DrawRectangleLinesEx(kr, 1, g_theme.grid_line);
+        char kl[8]; if (mc) snprintf(kl, sizeof kl, "%d", mc); else snprintf(kl, sizeof kl, "Any");
+        ui_text(kl, chx + (CH_W - ui_text_w(kl, 13)) / 2, ry + 4, 13, inst ? g_theme.text : g_theme.text_dim);
+        if (kh) {
+            int nmc = mc;
+            float wh = menu_open ? 0.0f : GetMouseWheelMove();
+            if (click) nmc = (mc + 1) % 17;
+            if (rclick) nmc = 0;
+            if (wh > 0) nmc = mc < 16 ? mc + 1 : 16;
+            if (wh < 0) nmc = mc > 0 ? mc - 1 : 0;
+            if (nmc != mc) session_set_midi_input(s, ch, atomic_load(&c->midi_in_mode), c->midi_in_dev, nmc);
+        }
+        if (ch + 1 < nch) DrawLine(mx0, ry + RH - 3, mx0 + matrix_w, ry + RH - 3, lighten(g_theme.panel_bg, 14));
+    }
+    EndScissorMode();
+    if (max_scroll > 0) {
+        int bx = dx + dlg_w - 14;
+        DrawRectangle(bx, list_top, 8, (int)view_h, g_theme.scroll_bg);
+        float th = view_h * view_h / total_h, ty = list_top + (view_h - th) * (g_rin_scroll / max_scroll);
+        DrawRectangle(bx, (int)ty, 8, (int)th, g_theme.text_dim);
+    }
+
+    int by = dy + dlg_h - 50;
+    ui_text("Instrument channels play MIDI; the others record audio. \"When selected\": the keyboard plays the selected channel.",
+            dx + 20, by - 18, 12, g_theme.text_dim);
+    if (button(dx + dlg_w - 120, by, 100, 32, "Close", true)) { g_routing_open = false; g_rim_ch = -1; }
+
+    /* the MIDI-device menu */
+    if (g_rim_ch >= 0 && g_rim_ch < nch) {
+        Channel *c = &s->channels[g_rim_ch];
+        char items[20][72]; int mode[20]; int n = 0;
+        snprintf(items[n], 72, "When selected (default)"); mode[n++] = 0;
+        snprintf(items[n], 72, "All MIDI devices"); mode[n++] = 1;
+        bool cur_listed = false;
+        for (int k = 0; k < midi_open_count() && n < 19; ++k) {
+            snprintf(items[n], 72, "%s", midi_open_base(k)); mode[n++] = 2;
+            if (atomic_load(&c->midi_in_mode) == 2 && strcmp(c->midi_in_dev, midi_open_base(k)) == 0) cur_listed = true;
+        }
+        if (atomic_load(&c->midi_in_mode) == 2 && !cur_listed && n < 20) { snprintf(items[n], 72, "%s (not connected)", c->midi_in_dev); mode[n++] = 3; }
+        const float W = 300, IH = 24;
+        float H = n * IH + 8, px = g_rim_pos.x, py = g_rim_pos.y;
+        if (py + H > sh - 4) py = sh - 4 - H;
+        if (px + W > sw - 4) px = sw - 4 - W;
+        Rectangle r = { px, py, W, H };
+        DrawRectangle((int)px + 4, (int)py + 4, (int)W, (int)H, (Color){ 0, 0, 0, 90 });
+        DrawRectangleRec(r, lighten(g_theme.panel_bg, 8));
+        GfxHoverLayer(r);
+        DrawRectangleLinesEx(r, 1, g_theme.selection);
+        char cur[80]; midi_in_label(c, cur, sizeof cur);
+        for (int i = 0; i < n; ++i) {
+            Rectangle ir = { px + 2, py + 4 + i * IH, W - 4, IH };
+            bool hov = CheckCollisionPointRec(mouse, ir);
+            int cm = atomic_load(&c->midi_in_mode);
+            bool on = (mode[i] < 2 && cm == mode[i]) || (mode[i] >= 2 && cm == 2 && strncmp(items[i], c->midi_in_dev, strlen(c->midi_in_dev)) == 0);
+            if (hov) DrawRectangleRec(ir, g_theme.cell_hover);
+            if (on) DrawCircleV((Vector2){ ir.x + 9, ir.y + IH / 2 }, 3, g_theme.selection);
+            ui_text(items[i], (int)ir.x + 18, (int)ir.y + 5, 13, mode[i] == 3 ? g_theme.text_dim : g_theme.text);
+            if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !g_rim_just) {
+                if (mode[i] == 2) session_set_midi_input(s, g_rim_ch, 2, items[i], atomic_load(&c->midi_in_chan));
+                else if (mode[i] < 2) session_set_midi_input(s, g_rim_ch, mode[i], "", atomic_load(&c->midi_in_chan));
+                g_rim_ch = -1;
+                break;
+            }
+        }
+        if (g_rim_ch >= 0 && !g_rim_just && (IsKeyPressed(KEY_ESCAPE) ||
+            ((IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) && !CheckCollisionPointRec(mouse, r))))
+            g_rim_ch = -1;
+        else if (IsKeyPressed(KEY_ESCAPE)) { /* (the menu took it) */ }
+        g_rim_just = false;
+        return;                                           /* (Esc closed only the menu) */
+    }
+    if (IsKeyPressed(KEY_ESCAPE)) g_routing_open = false;
+}
+
 static void draw_routing(Session *s, int sw, int sh)
 {
+    if (g_routing_page == 1) { draw_routing_inputs(s, sw, sh); return; }
     GfxDialogBackdrop(70);
 
     int n_hw = hw_outputs();
@@ -166,6 +399,7 @@ static void draw_routing(Session *s, int sw, int sh)
     int dx = (sw - dlg_w) / 2, dy = (sh - dlg_h) / 2;
 
     draw_frame(dx, dy, dlg_w, dlg_h, "Routing", g_routing_t);
+    routing_tabs(dx, dy, dlg_w);                     /* 2.1 */
 
     int mx0 = dx + (dlg_w - matrix_w) / 2;          /* left edge of the matrix */
     int colx0 = mx0 + R_LABEL_W;                    /* x of column 0 */
@@ -455,6 +689,9 @@ static const Sc SC_EDIT[] = {
     { "Ctrl+C", "Copy the selected clip" },
     { "Ctrl+X", "Cut the selected clip" },
     { "Ctrl+V", "Paste into the selected cell" },
+    { "Ctrl+Shift+V", "Paste as a linked copy (changes go to all the copies)" },
+    { "Ctrl + click clips, right click", "Link the marked clips (they start, stop and jump together)" },
+    { "Right click the BPM", "Tempo Automation (the project tempo line)" },
     { "Ctrl+R", "Rename the selected clip" },
     { "Ctrl+E", "Add a scene" },
     { "Ctrl+I", "Add a channel" },
@@ -3129,7 +3366,127 @@ static void draw_speaker_map(Session *s, int sw, int sh)
 
 /* ============ entry point from ui_draw ============ */
 
-bool dialogs_any_open(void) { return g_sm_open || g_mc_open || g_routing_open || g_sc_open || g_q_open || g_cp_open || g_ex_open || g_sp_open || g_ss_open || g_sch_open || g_sd_open || g_cards_open; }
+/* ============ 2.2: Tempo Automation - a line for the master tempo ============
+ * x = the beat of the transport (beat 1 of bar 1 = the first launched clip). While it is on, the master tempo follows
+ * the line (the WARP clips with it). "Repeat" = the line starts again every N bars (a loop of a song part). */
+bool tempo_graph(int id, Rectangle r, TPt *p, int *n, int max, double x0, double x1, double snap, double anchor,
+                 float flat, double now_x, bool enabled, void (*xfmt)(double x, char *out, size_t sz));   /* ui_wave.c */
+static bool   g_ta_open = false;
+static double g_ta_t = 0.0;
+static int    g_ta_bars = 32;                    /* bars shown */
+static Session *g_ta_s;
+
+void ui_open_tempo_auto(Session *s)
+{
+    if (!s) return;
+    g_ta_open = true; g_ta_t = GetTime();
+    double bb = session_bar_beats(s);
+    TPt tp[TEMPO_AUTO_MAX];
+    int n = session_get_tempo_auto(s, tp, TEMPO_AUTO_MAX);
+    double last = n > 0 ? tp[n - 1].x : 0.0, loop = session_get_tempo_auto_loop(s);
+    double need = (last > loop ? last : loop) / (bb > 0 ? bb : 4.0) + 4.0;
+    g_ta_bars = 16;
+    while (g_ta_bars < need && g_ta_bars < 1024) g_ta_bars *= 2;
+}
+
+static void ta_xfmt(double x, char *out, size_t sz)
+{
+    double bb = g_ta_s ? session_bar_beats(g_ta_s) : 4.0;
+    if (bb <= 0) bb = 4.0;
+    if (x < 0) x = 0;
+    int bar = (int)floor(x / bb);
+    snprintf(out, sz, "bar %d.%d", bar + 1, (int)floor(x - bar * bb + 1e-6) + 1);
+}
+
+static void draw_tempo_auto(Session *s, int sw, int sh)
+{
+    GfxDialogBackdrop(70);
+    g_ta_s = s;
+    int w = sw - 80 < 1100 ? sw - 80 : 1100, h = 470;
+    if (w < 600) w = 600;
+    int x = (sw - w) / 2, y = (sh - h) / 2;
+    draw_frame(x, y, w, h, "Tempo Automation", g_ta_t);
+    int lx = x + 20, cy = y + 54;
+    double bb = session_bar_beats(s);
+    if (bb <= 0) bb = 4.0;
+    ui_text("A line for the project tempo: while clips play, the master tempo follows it (bar 1 = the first launched clip).",
+            lx, cy, 13, g_theme.text_dim);
+    cy += 18;
+    ui_text("The clips with WARP follow it. Click = a point, drag = move (Shift = free), right click = delete, wheel = +-1 BPM.",
+            lx, cy, 13, g_theme.text_dim);
+    cy += 30;
+    bool on = session_get_tempo_auto_on(s);
+    if (check_box(lx, cy, "On - the line drives the tempo", on, g_theme.selection)) {
+        session_set_tempo_auto_on(s, !on);
+        if (on) ui_flash_message("Tempo automation off - the tempo stays where it is");
+    }
+    double loop = session_get_tempo_auto_loop(s);
+    int lbars = loop > 0 ? (int)lround(loop / bb) : 0;
+    {
+        char lb[48];
+        int rx = lx + 330;
+        if (check_box(rx, cy, "Repeat every", lbars > 0, g_theme.selection)) {
+            lbars = lbars > 0 ? 0 : 16;
+            session_set_tempo_auto_loop(s, lbars * bb);
+        }
+        int bx = rx + ui_text_w("Repeat every", 14) + 40;
+        if (button(bx, cy - 2, 26, 26, "-", false) && lbars > 1) { lbars = lbars > 1 ? lbars / 2 : 1; session_set_tempo_auto_loop(s, lbars * bb); }
+        snprintf(lb, sizeof lb, lbars > 0 ? "%d bars" : "(off)", lbars);
+        ui_text(lb, bx + 34, cy + 3, 14, lbars > 0 ? g_theme.text : g_theme.text_dim);
+        if (button(bx + 110, cy - 2, 26, 26, "+", false)) { lbars = lbars > 0 ? (lbars < 512 ? lbars * 2 : 512) : 1; session_set_tempo_auto_loop(s, lbars * bb); }
+        int zx = x + w - 20 - 230;
+        ui_text("Shown:", zx, cy + 3, 14, g_theme.text_dim);
+        if (button(zx + 58, cy - 2, 26, 26, "-", false) && g_ta_bars > 4) g_ta_bars /= 2;
+        snprintf(lb, sizeof lb, "%d bars", g_ta_bars);
+        ui_text(lb, zx + 92, cy + 3, 14, g_theme.text);
+        if (button(zx + 170, cy - 2, 26, 26, "+", false) && g_ta_bars < 1024) g_ta_bars *= 2;
+    }
+    cy += 40;
+    Rectangle gr = { (float)lx, (float)cy, (float)(w - 40), (float)(h - (cy - y) - 100) };
+    static TPt tp[TEMPO_AUTO_MAX];
+    int n = session_get_tempo_auto(s, tp, TEMPO_AUTO_MAX);
+    double x1 = g_ta_bars * bb;
+    double now = -1.0;
+    {
+        double b;
+        if (session_transport(s, &b)) { now = b; if (loop > 0 && now >= loop) now = fmod(now, loop); }
+    }
+    int n0 = n;
+    if (tempo_graph(200, gr, tp, &n, TEMPO_AUTO_MAX, 0.0, x1, session_sig_unit(s), 0.0, session_get_tempo(s), now, true, ta_xfmt)) {
+        session_set_tempo_auto(s, tp, n);
+        if (n0 == 0 && n > 0 && !session_get_tempo_auto_on(s)) {
+            session_set_tempo_auto_on(s, true);
+            ui_flash_message("Tempo automation on");
+        }
+    }
+    if (loop > 0 && loop < x1) {                    /* the repeated part ends here: the rest is dimmed */
+        float lxp = gr.x + (float)(loop / x1) * gr.width;
+        DrawRectangle((int)lxp, (int)gr.y, (int)(gr.x + gr.width - lxp), (int)gr.height, (Color){ 0, 0, 0, 90 });
+        DrawLineEx((Vector2){ lxp, gr.y }, (Vector2){ lxp, gr.y + gr.height }, 2.0f, g_theme.selection);
+    }
+    {   /* the bars under the line */
+        int step = 1;
+        while (gr.width / (g_ta_bars / step) < 34.0f && step < 1024) step *= 2;
+        for (int b = 0; b <= g_ta_bars; b += step) {
+            float bx = gr.x + gr.width * (float)b / (float)g_ta_bars;
+            DrawLine((int)bx, (int)(gr.y + gr.height), (int)bx, (int)(gr.y + gr.height + 5), g_theme.text_dim);
+            char bl[12]; snprintf(bl, sizeof bl, "%d", b + 1);
+            if (b < g_ta_bars) ui_text(bl, (int)bx + 2, (int)(gr.y + gr.height + 4), 11, g_theme.text_dim);
+        }
+    }
+    int by = y + h - 52;
+    char st[96];
+    snprintf(st, sizeof st, n ? "%d points%s" : "No points yet", n, on ? "" : "  (off)");
+    ui_text(st, lx, by + 8, 14, g_theme.text_dim);
+    if (n > 0 && button(lx + 160, by, 110, 34, "Clear", false)) {
+        session_set_tempo_auto(s, NULL, 0);
+        session_set_tempo_auto_on(s, false);
+        ui_flash_message("The tempo line is removed");
+    }
+    if (button(x + w - 20 - 110, by, 110, 34, "Close", true) || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER)) g_ta_open = false;
+}
+
+bool dialogs_any_open(void) { return g_sm_open || g_mc_open || g_routing_open || g_sc_open || g_q_open || g_cp_open || g_ex_open || g_sp_open || g_ss_open || g_sch_open || g_sd_open || g_cards_open || g_ta_open; }
 
 void dialogs_draw(Session *s, int sw, int sh)
 {
@@ -3142,6 +3499,7 @@ void dialogs_draw(Session *s, int sw, int sh)
     else if (g_sp_open) draw_separate(s, sw, sh);
     else if (g_ss_open) draw_sep_settings(sw, sh);
     else if (g_sch_open) draw_schedule(s, sw, sh);
+    else if (g_ta_open) draw_tempo_auto(s, sw, sh);                /* 2.2 */
     else if (g_sd_open) draw_surround(s, sw, sh);
     else if (g_cards_open) draw_sound_cards(sw, sh);             /* 1.4.21 (over Routing) */
     else if (g_routing_open) draw_routing(s, sw, sh);

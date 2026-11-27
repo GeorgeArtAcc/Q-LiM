@@ -316,8 +316,8 @@ void draw_play_dropdown(void)
     if (!g_play_menu_open) return;
     const int item_h = 24, menu_w = 230, pad = 4;
     Session *s = g_ui_session;
-    const char *items[2] = { "Launches at a Time...", "Loudness..." };
-    int n = 2;
+    const char *items[3] = { "Launches at a Time...", "Loudness...", "Tempo Automation..." };   /* 2.2 */
+    int n = 3;
     int mx = 8 + 60 + 8 + 60 + 8, my = MENU_BAR_H_BASE;
     int menu_h = pad * 2 + n * item_h;
     double t = GetTime() - g_play_menu_open_time;
@@ -352,6 +352,7 @@ void draw_play_dropdown(void)
     if (IsKeyPressed(KEY_ESCAPE)) { play_menu_close(); return; }
     if (clicked == 0) { play_menu_close(); if (s) ui_open_schedule_list(s); }
     else if (clicked == 1) { play_menu_close(); g_loud_open = true; }
+    else if (clicked == 2) { play_menu_close(); if (s) ui_open_tempo_auto(s); }
 }
 
 void draw_file_dropdown(int screen_w, int screen_h)
@@ -850,16 +851,23 @@ static float draw_transport_group(float x, float y0)
     DrawRectangleRounded(br, R_CELL, (bh || g_vf_id == 4) ? g_theme.cell_hover : g_theme.panel_bg2);
     DrawRectangleRoundedLines(br, R_CELL, 1, g_theme.text_dim);
     float tempo = session_get_tempo(s);
+    bool tauto = session_get_tempo_auto_on(s) && session_get_tempo_auto(s, NULL, 0) > 0;   /* 2.2: the tempo line drives it */
+    if (tauto) DrawRectangleRoundedLines(br, R_CELL, 2, (Color){ 255, 170, 60, 255 });
     if (!editing) {
         char num[32], lbl[48];
         fmt_bpm(num, sizeof num, tempo);
         snprintf(lbl, sizeof lbl, "%s BPM", num);
         int tw = ui_text_w(lbl, 15);
         ui_text(lbl, (int)(x + (bw - tw) / 2), (int)(y + (h - 15) / 2) - 1, 15, g_theme.text);
+        if (tauto) ui_text("A", (int)(x + bw - 11), (int)y + 1, 10, (Color){ 255, 170, 60, 255 });
     }
+    if (bh && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) ui_open_tempo_auto(s);   /* 2.2: right click = the tempo line */
     float v = tempo;
     int res = value_field_input(4, br, &v, free_ui || g_vf_id == 4);
-    if (res == 1) session_set_tempo(s, v);
+    if (res == 1) {
+        if (tauto) { session_set_tempo_auto_on(s, false); ui_flash_message("Tempo automation off (right click the tempo to change the line)"); }
+        session_set_tempo(s, v);
+    }
     else if (res == 2) {           /* (the top bar is not zoomed; the text box is drawn with the zoomed rest) */
         float z = GfxGetZoom();
         num_edit_begin(1, -1, -1, tempo, (Rectangle){ x / z, (y - 1) / z, (bw > 100 ? bw : 100) / z, (h + 2) / z });
@@ -939,24 +947,28 @@ static float draw_transport_group(float x, float y0)
 }
 
 /* ===== 1.4.17: scene transitions - [<] [Next >] [4.0 s] [AUTO] in the top bar (MIDI learn: click = bind) ===== */
-void ui_scene_next(Session *s)
+/* 2.2.2: the marked scene: the selected scene / clip, else the first clip marked with Ctrl (-1 = nothing marked) */
+static int marked_scene(Session *s)
 {
-    int r = session_transition_next(s);
+    if (g_selected_scene >= 0 && g_selected_scene < s->scene_count) return g_selected_scene;
+    for (int sc = 0; sc < s->scene_count; ++sc)
+        for (int c = 0; c < s->channel_count; ++c)
+            if (cmark_get(c, sc)) return sc;
+    return -1;
+}
+static void scene_step(Session *s, int dir)
+{
+    int r = session_scene_step(s, dir, marked_scene(s));
     char m[120];
-    if (r == 0) {
-        snprintf(m, sizeof m, "Fading to scene %d (%.1f s)", session_current_scene(s) + 1, (double)session_get_transition_sec(s));
-    } else snprintf(m, sizeof m, "No scene with clips after this one");
+    if (r == 0) snprintf(m, sizeof m, "%s scene %d (%.1f s)", dir > 0 ? "Fading to" : "Back to", session_current_scene(s) + 1,
+                         (double)session_get_transition_sec(s));
+    else if (r == 3) snprintf(m, sizeof m, "Scene %d is empty: everything fades out (%.1f s)", session_current_scene(s) + 1,
+                              (double)session_get_transition_sec(s));
+    else snprintf(m, sizeof m, dir > 0 ? "No scene after this one" : "No scene before this one");
     ui_flash_message(m);
 }
-void ui_scene_back(Session *s)
-{
-    int r = session_transition_back(s);
-    char m[120];
-    if (r == 0) {
-        snprintf(m, sizeof m, "Back to scene %d (%.1f s)", session_current_scene(s) + 1, (double)session_get_transition_sec(s));
-    } else snprintf(m, sizeof m, "Nothing to go back to");
-    ui_flash_message(m);
-}
+void ui_scene_next(Session *s) { scene_step(s, 1); }
+void ui_scene_back(Session *s) { scene_step(s, -1); }
 void ui_transition_to(Session *s, int scene)
 {
     if (session_transition_to(s, scene) == 0) {
@@ -1070,22 +1082,12 @@ void draw_top_bar(int screen_w)
     int y0 = MENU_BAR_H_BASE;   /* 1.3.12: drawn at the normal size */
 
     DrawRectangle(0, y0, screen_w, TOP_BAR_H_BASE, g_theme.panel_bg);
-    float group_r = draw_transport_group(12.0f, (float)y0);
-    /* 2.0.0: the scene transitions [<] [Next >] [4.0 s] [AUTO] on the right, next to the library folder */
-    float right = (float)(screen_w - MASTER_W - GAP - 36 - 12) - 10.0f;
-    float group_l = right - transition_group_w();
-    draw_transition_group(group_l, (float)y0);
-    {   /* the name in the middle of the FREE space between the two groups - where the eye sees the centre
-         * (the middle of the window looked too far right: the left group is longer) */
-        float vis_r = group_r - 48.0f;               /* (the left group keeps 48 px for the bar counter while playing) */
-        draw_wordmark((vis_r + group_l) * 0.5f, y0 + TOP_BAR_H_BASE * 0.5f, group_r + 8.0f, group_l - 16.0f);
-    }
 
+    /* 2.2.2: the library folder at the far left, before "Launch" (the library opens on that side) */
     float icon_w = 36;
     float icon_h = 28;
-    float icon_x = screen_w - MASTER_W - GAP - icon_w - 12;   /* to the left of the DSP indicator */
+    float icon_x = 12.0f;
     float icon_y = y0 + (TOP_BAR_H_BASE - icon_h) / 2;
-
     bool lib_open = (g_fb && g_fb->visible);
     Color icon_bg;
     if (lib_open) {
@@ -1096,17 +1098,31 @@ void draw_top_bar(int screen_w)
         icon_bg.g = (unsigned char)(icon_bg.g + 30);
         icon_bg.b = (unsigned char)(icon_bg.b + 30);
     }
-    DrawRectangleRounded((Rectangle){ icon_x, icon_y, icon_w, icon_h }, R_CELL, icon_bg);
-    DrawRectangleRoundedLines((Rectangle){ icon_x, icon_y, icon_w, icon_h }, R_CELL, 1, g_theme.text_dim);
-
-    DrawRectangleRounded((Rectangle){ icon_x + 8, icon_y + 9, 9, 5 }, 1.5f, g_theme.selection);    /* folder */
-    DrawRectangleRounded((Rectangle){ icon_x + 6, icon_y + 12, 24, 10 }, 2, g_theme.selection);
-
     Vector2 m = GetMousePosition();
     Rectangle ir = { icon_x, icon_y, icon_w, icon_h };
-    if (CheckCollisionPointRec(m, ir) &&
-        IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        ui_toggle_library();
+    bool ih = CheckCollisionPointRec(m, ir);
+    DrawRectangleRounded(ir, R_CELL, ih && !lib_open ? g_theme.cell_hover : icon_bg);
+    DrawRectangleRoundedLines(ir, R_CELL, 1, g_theme.text_dim);
+    DrawRectangleRounded((Rectangle){ icon_x + 8, icon_y + 9, 9, 5 }, 1.5f, g_theme.selection);    /* folder */
+    DrawRectangleRounded((Rectangle){ icon_x + 6, icon_y + 12, 24, 10 }, 2, g_theme.selection);
+    if (ih) {
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ui_toggle_library();
+    }
+
+    const float shift = icon_w + 8.0f;               /* what the folder takes on the left */
+    float group_r = draw_transport_group(12.0f + shift, (float)y0);
+    /* 2.0.0: the scene transitions [<] [Next >] [4.0 s] [AUTO] on the right, next to the DSP indicator */
+    float right = (float)(screen_w - MASTER_W - GAP - 12) - 10.0f;
+    float group_l = right - transition_group_w();
+    draw_transition_group(group_l, (float)y0);
+    {   /* the name in the middle of the FREE space between the two groups - where the eye sees the centre
+         * (the middle of the window looked too far right: the left group is longer).
+         * 2.2.2: counted as before the folder moved (left group without it, right group 36 px further left),
+         * so the name stays exactly where it was */
+        float vis_r = group_r - shift - 48.0f;       /* (the left group keeps 48 px for the bar counter while playing) */
+        float old_l = group_l - 36.0f;
+        draw_wordmark((vis_r + old_l) * 0.5f, y0 + TOP_BAR_H_BASE * 0.5f, group_r + 8.0f, group_l - 16.0f);
     }
 
     draw_dsp_widget(screen_w);

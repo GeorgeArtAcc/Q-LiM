@@ -63,6 +63,12 @@ typedef struct {
     char name[STEM_MAX][STEM_NAME_LEN];
 } StemSet;
 typedef struct SurAuto { int n; SurPt p[]; } SurAuto;
+/* 2.2: tempo automation - points (x, BPM) joined by straight lines; before the first / after the last point the value
+ * stays. x = the beat of the transport (the master tempo) or the frame of the clip's timeline (a clip). Swapped, never
+ * changed in place (the audio thread reads it). */
+#define TEMPO_AUTO_MAX 512
+typedef struct { double x; float bpm; } TPt;
+typedef struct TempoAuto { int n; TPt p[]; } TempoAuto;
 enum { CLIP_MC_STEREO = 0, CLIP_MC_MULTI = 1, CLIP_MC_PATH = 2 };   /* 1.4.24 */   /* 1.4.19: a clip's surround points (sorted by time) */
 /* 1.4.17: the master output recorded while a scene plays (Export Scene): audio thread -> a ring -> the export thread */
 typedef struct Capture {
@@ -130,6 +136,10 @@ typedef struct {
     struct StemSrc *stems;             // 1.4.14: separated parts play instead of the file (NULL = the file)
     Peaks         *stem_peaks[STEM_MAX]; // their sketches (the coloured waveform)
     _Atomic(struct SurAuto *) sur_auto; // 1.4.19: surround automation (NULL = none); swapped, never changed in place
+    _Atomic(struct TempoAuto *) t_auto; // 2.2: the clip's tempo line (x = frame of its timeline; NULL = none) - plays with WARP
+    int            link_id;            // 2.2: linked copies (0 = none): clips with the same id share their settings (UI thread)
+    uint64_t       link_sig;           // 2.2: UI thread: the settings last synchronized (link_sync sees a change by this)
+    bool           link_play;          // 2.2: UI thread: it was playing when link_sync looked last (start/stop together)
     // --- 1.4.24: a surround (multichannel) file ---
     int            mc_mode;            // CLIP_MC_STEREO (as always) / CLIP_MC_MULTI (every channel on its output) / CLIP_MC_PATH
     int            mc_nch;             // the file's channels (> 2 = it is a multichannel file; 0 = not known / stereo)
@@ -159,6 +169,7 @@ typedef struct {
     _Atomic float  tr_req_from, tr_req_to;   // from < 0 = from where it is now; 0..1 (equal power)
     float          tr_g, tr_to, tr_step;     // audio thread only
     bool           tr_on;                    // audio thread only
+    atomic_bool    tr_out;                   // 2.2.2: a scene transition is fading it out (main thread sets / clears)
     // --- 1.1: quantized launch ---
     atomic_int     ql_state;           // 0 = nothing, 1 = launch, 2 = stop, 3 = restart - at the beat ql_beat
     _Atomic double ql_beat;
@@ -237,6 +248,16 @@ typedef struct {
     atomic_int     rec_in_first;       // the first input of the sound card it records (0 = input 1)
     atomic_bool    rec_in_stereo;      // two inputs (first, first+1) or one (mono, copied to L and R)
     atomic_bool    monitor;            // the input is heard through the channel (and its plugins) while armed
+    /* 2.2: PipeWire graph mode - every channel has its own inputs "In L/R" (Patchance). While it is armed, Q-LiM links
+     * the card's capture port k to In L if bit k of in_l is set (In R: in_r). rec_in_first -1 = nothing from the card
+     * (only what you connect yourself). in_custom = the masks came from Patchance and are not "first (+1)". */
+    _Atomic uint64_t in_l, in_r;
+    atomic_bool    in_custom;
+    // --- 2.1: the MIDI input of an instrument channel (Routing > Inputs) ---
+    atomic_int     midi_in_mode;       // 0 = when selected (as before), 1 = every MIDI device, always, 2 = one device, always
+    atomic_int     midi_in_tag;        // mode 2: midi_tag_of(midi_in_dev)
+    atomic_int     midi_in_chan;       // 0 = any MIDI channel, 1..16 = only that one
+    char           midi_in_dev[64];    // mode 2: the device name (saved with the project)
 
     _Atomic int    mute_bind;          // MIDI button for Mute (0 = none)
     _Atomic int    solo_bind;          // MIDI button for Solo (0 = none)
@@ -324,6 +345,9 @@ typedef struct {
     atomic_int     btn_learn_scene;
 
     _Atomic float  tempo;              // 1.1: the master BPM (top bar); clips with WARP on play at this tempo
+    _Atomic(struct TempoAuto *) tempo_auto;   // 2.2: the master tempo line (x = beat of the transport; NULL = none)
+    atomic_bool    tempo_auto_on;      // 2.2: the line drives the master tempo
+    _Atomic double tempo_auto_loop;    // 2.2: > 0 = the line repeats every this many beats; 0 = the last value stays
     // --- 1.1: launch quantization (like "Global Quantization" in Ableton/Bitwig) ---
     _Atomic float  quant_beats;        // a clip launched while something plays waits for the next multiple of this many beats (0 = at once)
     atomic_int     sig_num, sig_den;   // 1.4.8: the time signature (4/4, 7/8, 5/4 ...); a "beat" of the tempo is always a quarter note
@@ -351,6 +375,7 @@ typedef struct {
     atomic_bool    auto_hold;          // "Stop automations": the transitions stand still where they are, no timed launch
     int            tr_cur;             // the scene launched / faded to last (-1 = none) - main thread
     int            tr_hist[64], tr_hist_n;   // the scenes before it (for "back")
+    int            tr_rest, tr_rest_mark;    // 2.2.2: faded out on this empty scene (-1 = no) / what was marked then
     double         tr_t0, tr_len_s;    // the last transition: when (monotonic s) and how long
     double         tr_hold_t;          // when the automations were stopped
     bool           play_now;           // main thread: the next launch is not quantized
@@ -461,6 +486,10 @@ void session_midi_reap(Session *s);                                   /* main th
 void session_toggle_arm(Session *s, int ch);
 bool session_is_armed(Session *s, int ch);
 void session_set_rec_input(Session *s, int ch, int first, bool stereo);
+bool session_ch_recording(Session *s, int ch);          /* 2.1: recording (or waiting to) in any of its cells */
+void session_rec_stop_channel(Session *s, int ch);      /* 2.1: ends the channel's recording now */
+/* 2.1: the MIDI input of a channel: mode 0 = when selected, 1 = all devices, 2 = device dev; chan 0 = any, 1..16 */
+void session_set_midi_input(Session *s, int ch, int mode, const char *dev, int chan);
 void session_set_monitor(Session *s, int ch, bool on);
 /* a click on a cell of an armed channel: starts recording into it (empty cell) or stops the recording there.
  * wav_path: the file to record into (audio); latency: frames of the card's round trip. 0 = ok */
@@ -504,8 +533,13 @@ bool   session_surround_now_room(Session *s, int ch, float *x, float *y, float *
 void   session_set_transition_sec(Session *s, float sec);
 float  session_get_transition_sec(Session *s);
 int    session_transition_to(Session *s, int scene);       /* 0 = ok */
-int    session_transition_next(Session *s);                /* the next scene with clips (after the current one) */
-int    session_transition_back(Session *s);                /* back to the scene before (the history) */
+/* 2.2.2: Next (dir +1) / Back (dir -1): the scene right after / before the one that plays now. Nothing plays: the marked
+ * scene itself (marked = the marked scene or the scene of the marked clip, -1 = none) - or, after an empty scene faded
+ * everything out (only stop buttons / notes), the scene next to that one, as long as nothing else was marked since.
+ * An empty scene = everything fades out. Returns 0 = a scene fades in, 3 = everything fades out, 2 = no scene there. */
+int    session_scene_step(Session *s, int dir, int marked);
+int    session_transition_next(Session *s);                /* session_scene_step(s, +1, -1) */
+int    session_transition_back(Session *s);                /* session_scene_step(s, -1, -1) */
 int    session_current_scene(Session *s);                  /* -1 = none */
 float  session_transition_progress(Session *s);            /* 0..1 while one runs, -1 = none */
 void   session_automation_hold(Session *s, bool hold);     /* "Stop automations" / resume */
@@ -597,6 +631,33 @@ void session_bind_to_text(int bind, char *out, size_t size);
 
 // --- Tempo ---
 void   session_set_tempo(Session *s, float bpm);           // clamps to BPM_MIN..BPM_MAX, rounds to 0.01
+/* 2.2: tempo automation */
+float  tauto_at(const TempoAuto *a, double x);               // the value at x (0 = no points)
+void   tauto_sort(TPt *p, int n);
+int    tauto_to_text(const TPt *p, int n, char *out, size_t size);   // "x:bpm x:bpm ..." (x with 3 decimals)
+int    tauto_from_text(const char *txt, TPt *out, int max);          // how many points
+void   session_set_tempo_auto(Session *s, const TPt *p, int n);       // the master line (n 0 = none)
+int    session_get_tempo_auto(Session *s, TPt *out, int max);         // how many (out may be NULL)
+void   session_set_tempo_auto_on(Session *s, bool on);
+bool   session_get_tempo_auto_on(Session *s);
+void   session_set_tempo_auto_loop(Session *s, double beats);         // 0 = no repeat
+double session_get_tempo_auto_loop(Session *s);
+void   session_tempo_auto_tick(Session *s);                  // audio thread, every block: the line -> the master tempo
+void   session_clip_set_tempo_auto(Session *s, int ch, int scene, const TPt *p, int n);
+int    session_clip_get_tempo_auto(Session *s, int ch, int scene, TPt *out, int max);
+float  session_clip_tempo_at(const Clip *cl, double frame);  // the clip's line at that frame (0 = no line)
+/* 2.2: linked copies */
+int    session_link_clips(Session *s, int src_ch, int src_sc, int dst_ch, int dst_sc);   // dst becomes a linked copy of src (0 ok)
+/* 2.2: links different clips (e.g. the vocals and the instrumental of one song, in different channels): they start, stop
+ * and jump together and share the markers, the loop, WARP and the tempo line (not the cuts, gain, pan). src = whose
+ * settings the others get. 0 = ok, 1 = fewer than 2 audio clips, 2 = two of them are in the same channel. */
+int    session_link_group(Session *s, const int *ch, const int *sc, int n, int src);
+void   session_unlink_clip(Session *s, int ch, int scene);
+int    session_clip_link_count(Session *s, int ch, int scene);   // how many clips are in its group (0 = not linked)
+void   session_link_sync(Session *s);                        // UI thread, every frame: a change in one goes to the others
+/* 2.2: the channel's inputs in the PipeWire graph */
+void   session_set_rec_input_masks(Session *s, int ch, uint64_t l, uint64_t r);   // from Patchance
+void   session_get_rec_input_masks(Session *s, int ch, uint64_t *l, uint64_t *r);
 // 1.1: launch quantization in beats (0 = launch at once, 1 = next beat, 4 = next bar, 8 = 2 bars ...)
 // 1.4.8: the time signature. num 1..32, den 1, 2, 4, 8, 16 or 32. A bar = num * 4 / den quarter beats (7/8 -> 3.5).
 #define SIG_NUM_MAX 32

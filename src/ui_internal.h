@@ -209,6 +209,11 @@ void carry_input(Session *s);
 void carry_mark_cell(Session *s, int c, int i, Rectangle r);
 void draw_edit_menu(Session *s);
 void draw_waveform_zone(Session *s, float x, float y, float w, float h);
+/* 2.2: the tempo line editor (ui_wave.c) - the clip lane and the master Tempo window */
+bool tempo_graph(int id, Rectangle r, TPt *p, int *n, int max, double x0, double x1, double snap, double anchor,
+                 float flat, double now_x, bool enabled, void (*xfmt)(double x, char *out, size_t sz));
+void draw_tempo_lane(Session *s, int ch, int sc, Rectangle r, double view0, double vis);
+extern bool g_tlane_on;
 void icon_pencil(float cx, float cy, Color c);
 void icon_pointer(float cx, float cy, Color c);
 void computer_keys(Session *s);

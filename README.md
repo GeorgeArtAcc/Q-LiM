@@ -6,6 +6,12 @@
 
 *The Graphite theme in the Modern style: clips playing (a thin line shows how far each one is) and the waveform of the selected clip.*
 
+**Surround in a clip launcher:** every channel can play through 4 ... 8 speakers around the room, and every clip can carry its own path - the sound travels around the listeners while the clip plays.
+
+![Q-LiM surround: a 7.1 channel and the path of a clip](docs/screenshots/surround.png)
+
+*The Surround window: the channel "Synth" on 7.1 speakers; the blue line is the path of the clip "Pad" - five points in the clip's time (shown under the circle), the sound moves smoothly between them.*
+
 | | |
 |---|---|
 | [![Piano roll](docs/screenshots/pianoroll.png)](docs/screenshots/pianoroll.png) | [![Plugins](docs/screenshots/plugins.png)](docs/screenshots/plugins.png) |
@@ -24,6 +30,9 @@
 - **Clip grid**: up to 50 channels and 250 scenes. You can start one clip or a whole scene, or queue the next clip with a crossfade. Clips can loop, scenes can be renamed and channels can be coloured.
 - **Waveform editor** with start, end and loop markers. Cutting, copying and pasting parts of a clip is non-destructive (the audio file is never changed).
 - **Tempo**: BPM detection, plus time-stretching with **Rubber Band R3**, which changes the tempo without changing the pitch. A master BPM, and a **WARP** button per clip that fits the clip to it.
+- **Tempo automation** (2.2): a tempo line for the whole project (Play → Tempo Automation..., or right click the BPM; with "Repeat every N bars") and a **tempo lane for every clip** under its waveform (the **Tempo** button): points joined by lines, the clip speeds up and slows down without changing the pitch.
+- **Linked clips** (2.2.1): mark clips in different channels (Ctrl + click), right click → *Link the N Marked Clips* - e.g. the vocals and the instrumental of a song start, stop and jump together, with the same markers, loop and tempo (each keeps its own cuts, gain and pan).
+- **Linked copies** (2.2): `Ctrl+Shift+V` (or right click → Paste as Linked Copy) pastes a copy that stays one with the original - cuts, markers, tempo, gain, pitch ... change in all of them together, and a jump in one moves the others that play. A small chain marks them; right click → Unlink.
 - **Launch quantization** (like Ableton/Bitwig): clips and scenes start exactly on the next beat or bar (Now, 1 Beat … 4 Bars).
 - **Mixer**:
   - faders, pan, solo and mute;
@@ -34,7 +43,7 @@
 - **Metronome** (the button next to the BPM).
 - **Library start folder**: in the library (L), the star button makes the current folder the start folder; the house button goes back to it.
 - **Loudness normalization** (Edit → Loudness…): every clip at the same loudness, like Spotify / YouTube (-14 LUFS), Apple Music (-16) or TV (-23); off by default.
-- **Clip gain and pan** (like Bitwig): "Gain" and "Pan" above the waveform, for every clip on its own (drag, mouse wheel, double click = 0).
+- **Clip gain and pan** (like Bitwig): "Gain" and "Pan" above the waveform, for every clip on its own (drag, mouse wheel, double click = 0). The waveform grows and shrinks with the gain, and almost silent parts still show a thin line (2.2.4).
 - **Clip pitch** without changing the speed: "Pitch" above the waveform, -24…+24 semitones (drag = whole semitones, `Shift` = cents, mouse wheel = 1 semitone, `Shift` + wheel = 10 cents, double click = 0). The note is exact (to 0.1 cent), works together with WARP, and is light on the CPU. **Formants** keeps voices natural (no "chipmunk" or "giant" voice).
 - **Separate** (64-bit): right click a clip → choose what to take out: **Vocals, Drums, Bass, Guitar, Piano** (any of them); the rest stays together as "Other" ("Instrumental" with only the vocals), so all the parts always add up to the song exactly. Vocals by Mel-Band RoFormer, the instruments by **BS-RoFormer SW** (best) or **HTDemucs 6s** (lighter, ~5x faster); with "vocals by Mel-Band RoFormer first" both together. Every part gets its own colour, level, **M**ute and **S**olo under the waveform (MIDI Learn on the level: right click it), **Split to clips** (the parts hang on the mouse and go into empty cells one under another), export of any part. Each model is downloaded once, only when it is needed, and can be removed again (File → Separation...: also the folder, format, sample rate and space used). Runs in a separate program only when asked: Q-LiM itself stays as light as before; a warning comes when the computer has too little RAM.
 - **Surround** (right click a channel): the channel through 4 ... 8 outputs around the room (Quad, 5.0, 5.1, 6 / 8 in a ring, 7.0, 7.1), its position, width and spread; the clips move the sound over their time (the Surround window, Path: points in the circle on the clip's timeline, dragged, smooth the short way round). Constant power (2-D VBAP).
@@ -46,12 +55,13 @@
 - **Surround export**: a clip through its path or a whole scene on every output - one multichannel file (WAV / AIFF / Ogg / Opus, FLAC up to 8; 5.1 / 7.1 with the standard channel layout) or a mono file per speaker / output.
 - **More than one sound card at the same time** (Edit → Sound Cards...): a second card, the headphone output, Bluetooth speakers - their outputs come after the main card's (Routing shows every card over its outputs), so channels, the master or a surround setup can use them. Every output has its own **delay** (Routing → Delay row, 0 ... 2000 ms) to line the speakers up. The cards' clocks are matched automatically (a quality resampler with a slow controller - no drift, no clicks); PipeWire, ALSA, JACK and Windows.
 - **Export Scene Audio** (right click a scene): what the scene plays, exactly as heard (faders, plugins, master), until its longest clip without loop ends - any format.
-- **Scene transitions**: **Next** / **◀** in the top bar (or one MIDI button) fades out what plays and fades in the next scene (equal power), over a time you set there (or with a knob); **◀** goes back step by step; **AUTO** (“Stop automations”) holds every fade where it is, so you can go on by hand. Right click a scene: “Fade to This Scene”.
+- **Scene transitions**: **Next** / **◀** in the top bar (or one MIDI button) fades out what plays and fades in the scene right after (or before) it (equal power), over a time you set there (or with a knob); nothing playing = the marked scene; an empty scene (only stop buttons / notes) fades everything out and the next press goes on from there (2.2.2); **AUTO** (“Stop automations”) holds every fade where it is, so you can go on by hand. Right click a scene: “Fade to This Scene”.
 - **Launch at a clock time**: right click a clip or a scene → “Launch at Time...” (e.g. 21:30:00): it starts on that second, not quantized; a scene can fade in; once or every day; kept in the project (File → Launches at a Time... lists them all).
 - **Export Audio**: a clip from its start to its stop marker, the way it sounds (cuts, WARP, pitch, gain, pan) - WAV / AIFF / FLAC / Ogg / Opus / MP3, any sample rate.
 - **MIDI Learn for plugin parameters** (VST3, VST2, CLAP, LV2): right click a knob, or move the parameter in the plugin's window, then move a control on your MIDI controller. Saved in the project.
 - **Any time signature**: 4/4, 3/4, 7/8, 5/4, 12/8 ... - double-click the "4/4" next to the BPM and type it. The launch quantization (1 Bar, 2 Bars ...), the metronome, the bar numbers and the piano roll follow it.
-- **Recording**: arm a channel (●), click an empty cell to record audio from the sound card (or MIDI on an instrument channel); start and stop on the bar, then it loops in time.
+- **Inputs** (2.2.3): an **In** button under every channel's output ("In 1-2", "In 3", "All MIDI" ...) and **Routing → Inputs** for all channels at once - the audio input (mono / stereo) and, for instruments, which MIDI device and channel plays them (two keyboards = two instruments at the same time). An armed channel's meter shows the input.
+- **Recording**: arm a channel (●), click an empty cell to record audio from the sound card (or MIDI on an instrument channel); start and stop on the bar, then it loops in time. With PipeWire's graph mode every channel also has its own **In L / In R** in Patchance / qpwgraph (2.2): connect a microphone or another program there.
 - **Play VST instruments** from a MIDI keyboard or the computer keyboard. Click a channel name and its plugins appear below with knobs for their settings (like Bitwig's device panel).
 - **MIDI learn** for faders, knobs, buttons and clips, using notes or CC messages.
 - **Several MIDI inputs at once** (keyboard, controller, the sound card's MIDI in ...): click them in Edit → MIDI…; each one can be for playing, for control or both. They are remembered and connect by themselves when plugged in.

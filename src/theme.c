@@ -358,8 +358,10 @@ static void apply_gruvbox(void)
 
 void theme_apply_preset(ThemePreset preset)
 {
+    /* 2.0.0: only light themes set it. 2.2.5: this line was inside the switch before the first case, so it never
+     * ran - after a light theme the dark ones kept its outlines (the master panel, the faders ...) until a restart */
+    if (preset != THEME_CUSTOM) g_theme.outline = (Color){ 0, 0, 0, 0 };
     switch (preset) {
-    g_theme.outline = (Color){ 0, 0, 0, 0 };              /* 2.0.0: only light themes set it */
     case THEME_DARK:      apply_dark();      break;
     case THEME_LIGHT:     apply_light();     break;
     case THEME_MIDNIGHT:  apply_midnight();  break;

@@ -122,6 +122,19 @@ static int save_to_file(Session *s, FILE *f, bool relative_paths)
     fprintf(f, "quantize=%g\n", (double)session_get_quantize(s));
     if (session_get_quant_mode(s) >= 0) fprintf(f, "quant_mode=%d\n", session_get_quant_mode(s));
     if (atomic_load(&s->metronome)) fprintf(f, "metronome=1\n");
+    {   /* 2.2: the master tempo line: tempo_auto=beat:bpm ... (32 points per line, the lines add up) */
+        static TPt tp[TEMPO_AUTO_MAX];
+        char tt[32 * 32];
+        int np = session_get_tempo_auto(s, tp, TEMPO_AUTO_MAX);
+        if (np > 0) {
+            if (session_get_tempo_auto_on(s)) fprintf(f, "tempo_auto_on=1\n");
+            if (session_get_tempo_auto_loop(s) > 0.0) fprintf(f, "tempo_auto_loop=%.3f\n", session_get_tempo_auto_loop(s));
+            for (int i = 0; i < np; i += 32) {
+                tauto_to_text(tp + i, np - i < 32 ? np - i : 32, tt, sizeof tt);
+                fprintf(f, "tempo_auto=%s\n", tt);
+            }
+        }
+    }
 
     float master_gain = atomic_load(&s->master_gain);
     int master_midi_cc = atomic_load(&s->master_midi_cc);
@@ -166,6 +179,10 @@ static int save_to_file(Session *s, FILE *f, bool relative_paths)
         /* 1.4: the recording input and monitoring of the channel */
         fprintf(f, "rec_in=%d %d\n", atomic_load(&chp->rec_in_first), atomic_load(&chp->rec_in_stereo) ? 2 : 1);
         if (atomic_load(&chp->monitor)) fprintf(f, "monitor=1\n");
+        if (atomic_load(&chp->in_custom))                 /* 2.2: inputs connected in Patchance (graph mode) */
+            fprintf(f, "rec_in_mask=%llx %llx\n", (unsigned long long)atomic_load(&chp->in_l), (unsigned long long)atomic_load(&chp->in_r));
+        if (atomic_load(&chp->midi_in_mode) || atomic_load(&chp->midi_in_chan))   /* 2.1: mode chan device */
+            fprintf(f, "midi_in=%d %d %s\n", atomic_load(&chp->midi_in_mode), atomic_load(&chp->midi_in_chan), chp->midi_in_dev);
         for (int k = 0; k < chp->fx_count; ++k) {         /* the plugins: fx=FORMAT|bypass|name|path */
             const ChFx *fx = &chp->fx[k];
             char nm[96], pt[512];
@@ -279,6 +296,16 @@ static int save_to_file(Session *s, FILE *f, bool relative_paths)
                             session_clip_get_stem_mute(s, c, sc, k), session_clip_get_stem_solo(s, c, sc, k),
                             session_clip_get_stem_cc(s, c, sc, k),
                             relative_paths ? basename_of(session_clip_stem_path(s, c, sc, k)) : session_clip_stem_path(s, c, sc, k));
+                {   /* 2.2: the clip's tempo line: tempo_line=frame:bpm ... (32 points per line) + linked copies */
+                    static TPt tp[TEMPO_AUTO_MAX];
+                    char tt[32 * 32];
+                    int np = session_clip_get_tempo_auto(s, c, sc, tp, TEMPO_AUTO_MAX);
+                    for (int i = 0; i < np; i += 32) {
+                        tauto_to_text(tp + i, np - i < 32 ? np - i : 32, tt, sizeof tt);
+                        fprintf(f, "tempo_line=%s\n", tt);
+                    }
+                    if (cl->link_id > 0) fprintf(f, "link=%d\n", cl->link_id);
+                }
                 {   /* step 27: the cut parts (only if the clip has been cut) */
                     char *et = session_clip_edits_text(s, c, sc);
                     if (et) { fputs(et, f); free(et); }
@@ -611,7 +638,7 @@ int project_load(Session *s, const char *path)
     session_midi_panic(s);                         /* 1.2: no note keeps sounding from the old project */
     session_set_midi_target(s, -1);
     sched_clear();                                 /* 1.4.17: the launches at a time belong to the project */
-    s->tr_cur = -1; s->tr_hist_n = 0;
+    s->tr_cur = -1; s->tr_hist_n = 0; s->tr_rest = s->tr_rest_mark = -1;
 
     char project_dir[1024];
     get_dirname(path, project_dir, sizeof(project_dir));
@@ -650,6 +677,8 @@ int project_load(Session *s, const char *path)
     float  cur_cgain = 0.0f, cur_cpan = 0.0f;   /* 1.4.9 */
     float  cur_pitch = 0.0f;  bool cur_fmt = false;   /* 1.4.13 */
     static SurPt cur_sur[SUR_MAX_PTS];  int cur_sur_n = 0;   /* 1.4.19 */
+    static TPt cur_ta[TEMPO_AUTO_MAX];  int cur_ta_n = 0;    /* 2.2 */
+    int cur_link = 0;
     int cur_mc = 0, cur_mc_out = 0;  static char cur_mc_orig[1024];   /* 1.4.24 */
     uint64_t cur_mc_map[STREAM_MAX_CH] = { 0 };  bool cur_mc_has_map = false;   /* 2.0 */
     static LoadStems cur_st;                           /* 1.4.14 / 1.4.17 */
@@ -693,6 +722,8 @@ int project_load(Session *s, const char *path)
                   session_set_clip_formants(s, current_ch, current_sc, cur_fmt); session_set_clip_pitch(s, current_ch, current_sc, cur_pitch); }
                 if (!cur_is_note && !cur_is_midi && cur_st.set.n > 0) apply_stems(s, current_ch, current_sc, &cur_st);
                 if (!cur_is_note && cur_sur_n > 0) { sur_sort(cur_sur, cur_sur_n); session_clip_set_sur_points(s, current_ch, current_sc, cur_sur, cur_sur_n); }
+                if (!cur_is_note && !cur_is_midi && cur_ta_n > 0) session_clip_set_tempo_auto(s, current_ch, current_sc, cur_ta, cur_ta_n);   /* 2.2 */
+                if (cur_link > 0 && current_ch < s->channel_count && current_sc < MAX_SCENES && atomic_load(&s->channels[current_ch].clips[current_sc].has_clip)) s->channels[current_ch].clips[current_sc].link_id = cur_link;
             }
 
             if (in_channel_section && current_ch >= 0 &&
@@ -738,6 +769,7 @@ int project_load(Session *s, const char *path)
             cur_cgain = cur_cpan = 0.0f;
             cur_pitch = 0.0f; cur_fmt = false;
             cur_sur_n = 0;
+            cur_ta_n = 0; cur_link = 0;
             cur_mc = cur_mc_out = 0; cur_mc_orig[0] = 0;
             memset(cur_mc_map, 0, sizeof cur_mc_map); cur_mc_has_map = false;
             memset(&cur_st, 0, sizeof cur_st);
@@ -827,6 +859,15 @@ int project_load(Session *s, const char *path)
                 if (sr >= 8000 && sr <= 384000) s->sample_rate = sr;
             } else if (parse_kv(line, "tempo", val, sizeof(val))) {
                 session_set_tempo(s, (float)atof(val));
+            } else if (parse_kv(line, "tempo_auto", val, sizeof(val))) {      /* 2.2 (the lines add up) */
+                static TPt tb[TEMPO_AUTO_MAX];
+                int n0 = session_get_tempo_auto(s, tb, TEMPO_AUTO_MAX);
+                n0 += tauto_from_text(val, tb + n0, TEMPO_AUTO_MAX - n0);
+                session_set_tempo_auto(s, tb, n0);
+            } else if (parse_kv(line, "tempo_auto_on", val, sizeof(val))) {
+                session_set_tempo_auto_on(s, atoi(val) != 0);
+            } else if (parse_kv(line, "tempo_auto_loop", val, sizeof(val))) {
+                session_set_tempo_auto_loop(s, atof(val));
             } else if (parse_kv(line, "metronome", val, sizeof(val))) {
                 atomic_store(&s->metronome, atoi(val) != 0);
             } else if (parse_kv(line, "time_sig", val, sizeof(val))) {
@@ -884,6 +925,13 @@ int project_load(Session *s, const char *path)
             } else if (parse_kv(line, "rec_in", val, sizeof(val))) {      /* 1.4 */
                 int f1 = 0, n1 = 2;
                 if (sscanf(val, "%d %d", &f1, &n1) >= 1) session_set_rec_input(s, current_ch, f1, n1 != 1);
+            } else if (parse_kv(line, "rec_in_mask", val, sizeof(val))) { /* 2.2 */
+                unsigned long long ml = 0, mr = 0;
+                if (sscanf(val, "%llx %llx", &ml, &mr) == 2) session_set_rec_input_masks(s, current_ch, (uint64_t)ml, (uint64_t)mr);
+            } else if (parse_kv(line, "midi_in", val, sizeof(val))) {     /* 2.1 */
+                int md = 0, mc = 0, used = 0;
+                if (sscanf(val, "%d %d %n", &md, &mc, &used) >= 2)
+                    session_set_midi_input(s, current_ch, md, used > 0 ? val + used : "", mc);
             } else if (parse_kv(line, "monitor", val, sizeof(val))) {
                 session_set_monitor(s, current_ch, atoi(val) != 0);
             } else if (parse_kv(line, "mute_bind", val, sizeof(val))) {
@@ -967,6 +1015,10 @@ int project_load(Session *s, const char *path)
                 cur_cpan = (float)atof(val);
             } else if (parse_kv(line, "clip_pitch", val, sizeof(val))) {
                 cur_pitch = (float)atof(val);
+            } else if (parse_kv(line, "tempo_line", val, sizeof(val))) {      /* 2.2 */
+                cur_ta_n += tauto_from_text(val, cur_ta + cur_ta_n, TEMPO_AUTO_MAX - cur_ta_n);
+            } else if (parse_kv(line, "link", val, sizeof(val))) {            /* 2.2 */
+                cur_link = atoi(val);
             } else if (parse_kv(line, "sur", val, sizeof(val))) {             /* 1.4.19 */
                 cur_sur_n += sur_points_parse(val, cur_sur + cur_sur_n, SUR_MAX_PTS - cur_sur_n);   /* (lines add up) */
             } else if (parse_kv(line, "mc", val, sizeof(val))) {              /* 1.4.24 */
@@ -1041,6 +1093,8 @@ int project_load(Session *s, const char *path)
                   session_set_clip_formants(s, current_ch, current_sc, cur_fmt); session_set_clip_pitch(s, current_ch, current_sc, cur_pitch); }
                 if (!cur_is_note && !cur_is_midi && cur_st.set.n > 0) apply_stems(s, current_ch, current_sc, &cur_st);
                 if (!cur_is_note && cur_sur_n > 0) { sur_sort(cur_sur, cur_sur_n); session_clip_set_sur_points(s, current_ch, current_sc, cur_sur, cur_sur_n); }
+                if (!cur_is_note && !cur_is_midi && cur_ta_n > 0) session_clip_set_tempo_auto(s, current_ch, current_sc, cur_ta, cur_ta_n);   /* 2.2 */
+                if (cur_link > 0 && current_ch < s->channel_count && current_sc < MAX_SCENES && atomic_load(&s->channels[current_ch].clips[current_sc].has_clip)) s->channels[current_ch].clips[current_sc].link_id = cur_link;
     }
 
     if (in_channel_section && current_ch >= 0 &&
@@ -1609,7 +1663,7 @@ void project_new(Session *s)
 {
     if (!s) return;
     sched_clear();                                 /* 1.4.17 */
-    s->tr_cur = -1; s->tr_hist_n = 0;
+    s->tr_cur = -1; s->tr_hist_n = 0; s->tr_rest = s->tr_rest_mark = -1;
     session_midi_panic(s);                         /* 1.2 */
     session_set_midi_target(s, -1);
 
