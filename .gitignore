@@ -21,3 +21,6 @@ __pycache__/
 build-win32/
 build-winarm64/
 build-asan/
+build-mac/
+build-deb/
+qlim-separate
