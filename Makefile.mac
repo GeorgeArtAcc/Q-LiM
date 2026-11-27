@@ -25,7 +25,7 @@ COMMON   := -O2 -g $(DEFS) $(INC) $(PKG_CF) -Wall -Wno-unused-parameter -Wno-unu
 CFLAGS   := -std=c11 $(COMMON)
 CXXFLAGS := -std=c++17 $(COMMON)
 FRAMEWORKS := -framework CoreAudio -framework AudioToolbox -framework AudioUnit -framework CoreMIDI \
-              -framework CoreFoundation -framework CoreServices -framework Cocoa
+              -framework CoreFoundation -framework CoreServices -framework Cocoa -framework Accelerate
 LIBS     := $(PKG_LIBS) $(FRAMEWORKS) -lpthread -lm
 
 # Linux-only modules -> stand-ins: PipeWire + LV2 (src/win/stubs_win.c), disk kind (src/win/diskinfo_win.c),

@@ -510,7 +510,7 @@ bool qplug_wants_separate(const char *fmt, const char *id)
     if (g_sep_mode == QSEP_NEVER) return false;
     if (g_sep_mode == QSEP_ALL) return true;
     if (qplug_separate_listed(fmt, id)) return true;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)   /* LV2 is Linux-only */
     if (!strcmp(fmt, "LV2")) {                      /* asked once per plugin */
         static struct { char id[300]; bool yes; } cache[128];
         static int nc;
