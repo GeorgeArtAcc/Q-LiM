@@ -51,14 +51,15 @@ jobs:
 
   linux-arm64:
     name: Linux ARM 64-bit
-    runs-on: ubuntu-22.04-arm
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm          # glibc 2.36 + libsndfile 1.2: also Raspberry Pi OS 12, Ubuntu 23.04+ ...
     steps:
-      - uses: actions/checkout@v4
       - name: Libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev portaudio19-dev \
+          apt-get update
+          apt-get install -y git build-essential pkg-config libsdl2-dev libsdl2-ttf-dev portaudio19-dev \
             libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev
+      - uses: actions/checkout@v4
       - name: Build + .deb
         run: |
           mkdir -p logs
