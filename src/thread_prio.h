@@ -9,6 +9,12 @@
 #include <windows.h>
 static inline void thread_prio_low(void)  { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 static inline void thread_prio_high(void) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
+#elif defined(__APPLE__)
+/* 2.3 macOS: the thread's quality-of-service class (the system's own way to put work in the back / front) */
+#include <pthread.h>
+#include <pthread/qos.h>
+static inline void thread_prio_low(void)  { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); }
+static inline void thread_prio_high(void) { pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0); }
 #else
 #include <sys/resource.h>
 #include <sys/syscall.h>

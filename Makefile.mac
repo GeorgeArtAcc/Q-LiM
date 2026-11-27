@@ -52,6 +52,8 @@ $(OUT)/obj/%.o: %.cpp
 	$(CXX) $(CXXFLAGS) -mmacosx-version-min=$(MINOS) -c $< -o $@
 
 $(OUT)/obj/src/pitchshift.o: CXXFLAGS += -O3 -ffast-math
+# the plugin headers use C11 <stdatomic.h>; libc++ allows it together with <atomic> only from C++23 on
+$(OUT)/obj/src/host_vst3.o: CXXFLAGS += -std=c++2b
 
 $(OUT)/obj/rubberband.o: third_party/rubberband/single/RubberBandSingle.cpp
 	@mkdir -p $(dir $@)
