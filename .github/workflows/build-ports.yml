@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Libraries
         run: |
-          brew install pkg-config sdl2 sdl2_ttf portaudio libsndfile rtmidi dylibbundler
+          brew install pkg-config sdl2 sdl2_ttf portaudio libsndfile rtmidi dylibbundler ffmpeg
           python3 -m pip install --break-system-packages --user numpy scipy || true
       - name: Build
         run: |
@@ -60,7 +60,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y git build-essential pkg-config libsdl2-dev libsdl2-ttf-dev portaudio19-dev \
-            libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev python3-numpy python3-scipy
+            libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev python3-numpy python3-scipy ffmpeg
       - uses: actions/checkout@v5
       - name: Build + .deb
         run: |
