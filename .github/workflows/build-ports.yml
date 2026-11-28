@@ -61,7 +61,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         run: |
-          cd tests && make -f Makefile.linux -k test CC=clang CXX=clang++ \
+          chmod +x packaging/mac/test-cc && mkdir -p "$RUNNER_TEMP/cc" && ln -sf "$PWD/packaging/mac/test-cc" "$RUNNER_TEMP/cc/gcc" \
+            && ln -sf "$PWD/packaging/mac/test-cc" "$RUNNER_TEMP/cc/g++"
+          export PATH="$RUNNER_TEMP/cc:$PATH"
+          cd tests && make -f Makefile.linux -k test CC=gcc CXX=g++ \
             LIBS="$(pkg-config --libs sndfile) -lpthread -lm -lc++" 2>&1 | tee ../logs/tests.txt
       - uses: actions/upload-artifact@v5
         if: always()
