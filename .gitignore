@@ -24,3 +24,4 @@ build-asan/
 build-mac/
 build-deb/
 qlim-separate
+build-android/
