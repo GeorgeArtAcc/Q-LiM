@@ -33,7 +33,7 @@ LOCAL_SRC_FILES := \
         sdlgfx.c logo_font.c dropfiles.c undo.c ui_dialogs.c ui_settings.c ui_midi.c ui_wave.c ui_device.c \
         ui_channels.c ui_topbar.c export.c separate.c schedule.c surround.c mcfile.c outx.c perf.c bpm.c stretch.c \
         applog.c edit.c plugins.c plughost.c plugbridge.c host_vst2.c host_clap.c fxchain.c \
-        win/stubs_win.c mac/plugwin_mac.c android/pa_android.c android/dialogs_android.c \
+        win/stubs_win.c mac/plugwin_mac.c android/pa_android.c android/dialogs_android.c android/decode_android.c \
         midi.cpp host_vst3.cpp pitchshift.cpp) \
     $(Q)/third_party/rubberband/single/RubberBandSingle.cpp \
     $(QLIM_RTMIDI)/RtMidi.cpp
@@ -43,5 +43,5 @@ LOCAL_CONLYFLAGS := -std=c11
 LOCAL_CPPFLAGS := -std=c++2b -fexceptions -frtti
 LOCAL_SHARED_LIBRARIES := SDL2 SDL2_ttf
 LOCAL_STATIC_LIBRARIES := sndfile $(QLIM_CODECS)
-LOCAL_LDLIBS := -llog -landroid -lamidi -laaudio -ldl -lm
+LOCAL_LDLIBS := -llog -landroid -lamidi -laaudio -lmediandk -ldl -lm
 include $(BUILD_SHARED_LIBRARY)

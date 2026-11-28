@@ -174,6 +174,9 @@ int wav_file_info(const char *path, int *sample_rate, int *bits, int *channels)
 #include <sys/wait.h>
 #endif
 #include <fcntl.h>
+#ifdef __ANDROID__
+#include "android/decode_android.h"
+#endif
 
 #define CACHE_QUALITY_VERSION 3   // 1 = old linear resampler; 2 = windowed-sinc; 3 (1.4.7) = better sinc + MP3 without holes. Change -> new caches.
 
@@ -333,6 +336,13 @@ static int ffmpeg_decode(const char *path, int target_sample_rate, int keep, cha
             if (rc < 0) fprintf(stderr, "wav_convert_with_ffmpeg: ffmpeg is not installed\n");
             return 1;
         }
+    }
+#elif defined(__ANDROID__)
+    /* 2.3 Android: no ffmpeg - Android's own decoders do it (M4A/AAC, MP3, and whatever else the phone plays) */
+    if (android_decode_to_wav(path, tmp, keep) != 0) {
+        unlink(tmp);
+        fprintf(stderr, "wav_convert_with_ffmpeg: Android cannot decode '%s'\n", path);
+        return 1;
     }
 #else
     pid_t pid = fork();

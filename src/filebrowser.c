@@ -32,7 +32,14 @@ bool fb_is_audio_file(const char *name)
            has_ext(name, ".ogg") ||
            has_ext(name, ".mp3") ||
            has_ext(name, ".mid") ||            /* 1.3: MIDI files -> MIDI clips */
-           has_ext(name, ".midi");
+           has_ext(name, ".midi")
+#ifdef __ANDROID__
+           /* 2.3 Android: Android's own decoders read these too (wav.c) */
+           || has_ext(name, ".m4a") || has_ext(name, ".aac") || has_ext(name, ".opus") || has_ext(name, ".aif") ||
+           has_ext(name, ".aiff") || has_ext(name, ".wma") || has_ext(name, ".3gp") || has_ext(name, ".amr") ||
+           has_ext(name, ".mka") || has_ext(name, ".webm") || has_ext(name, ".mp4")
+#endif
+           ;
 }
 
 // ============ Init ============

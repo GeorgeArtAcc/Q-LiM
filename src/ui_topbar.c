@@ -1132,20 +1132,23 @@ void draw_top_bar(int screen_w)
     draw_dsp_widget(screen_w);
 }
 
-/* 2.3 phone layout: the tab bar (Clips, Mixer, Wave, Library) and MIDI Learn */
-static void draw_phone_tabbar(int screen_w, int screen_h)
+/* 2.3 phone layout: the tab bar - Stop (all), the four views, MIDI Learn, More (the menu bar) */
+void draw_phone_tabbar(Session *s, int screen_w, int screen_h)
 {
     const float h = PHONE_TABBAR_H, y = (float)screen_h - h;
     DrawRectangle(0, (int)y, screen_w, (int)h, g_theme.panel_bg);
     DrawRectangle(0, (int)y, screen_w, 1, g_theme.grid_line);
-    static const char *names[] = { "Clips", "Mixer", "Wave", "Library", "MIDI Learn" };
-    const int n = 5;
-    float w = (float)screen_w / (float)n;
+    /* Stop: the real Stop button (also its MIDI Learn), a square on the left */
+    float sw = h + 24.0f;
+    draw_stop_button(s, 8.0f, y + 6.0f, sw - 16.0f, h - 12.0f);
+    static const char *names[] = { "Clips", "Mixer", "Wave", "Library", "MIDI Learn", "More" };
+    const int n = 6;
+    float w = ((float)screen_w - sw) / (float)n;
     Vector2 m = GetMousePosition();
-    bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open && !g_file_menu_open && !g_edit_menu_open;
+    bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open;
     for (int i = 0; i < n; ++i) {
-        Rectangle r = { w * (float)i, y, w, h };
-        bool on = i < PHONE_TAB_COUNT ? g_phone_tab == i : g_midi_learn_mode;
+        Rectangle r = { sw + w * (float)i, y, w, h };
+        bool on = i < PHONE_TAB_COUNT ? g_phone_tab == i : (i == 4 ? g_midi_learn_mode : g_phone_more);
         bool hov = free_ui && CheckCollisionPointRec(m, r);
         if (on) {
             Color hl = g_theme.selection; hl.a = 40;
@@ -1154,18 +1157,18 @@ static void draw_phone_tabbar(int screen_w, int screen_h)
         }
         int tw = ui_text_w(names[i], 16);
         ui_text(names[i], (int)(r.x + (w - (float)tw) * 0.5f), (int)(y + (h - 18.0f) * 0.5f), 16,
-                on ? g_theme.text : (hov ? g_theme.text : g_theme.text_dim));
-        if (i > 0) DrawRectangle((int)r.x, (int)y + 12, 1, (int)h - 24, g_theme.grid_line);
+                on || hov ? g_theme.text : g_theme.text_dim);
+        DrawRectangle((int)r.x, (int)y + 12, 1, (int)h - 24, g_theme.grid_line);
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            if (i < PHONE_TAB_COUNT) ui_phone_set_tab(i);
-            else ui_toggle_midi_learn();
+            if (i < PHONE_TAB_COUNT) { ui_phone_set_tab(i); g_phone_more = false; }
+            else if (i == 4) ui_toggle_midi_learn();
+            else g_phone_more = !g_phone_more;
         }
     }
 }
 
 void draw_bottom_bar(int screen_w, int screen_h)
 {
-    if (g_phone) { draw_phone_tabbar(screen_w, screen_h); return; }
     DrawRectangle(0, screen_h - BOTTOM_BAR_H,
                   screen_w, BOTTOM_BAR_H, g_theme.panel_bg);
 

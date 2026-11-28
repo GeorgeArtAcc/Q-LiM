@@ -305,5 +305,14 @@ int audio_sndfile_can_open(const char *path)
         const char *dot = strrchr(path, '.');
         if (dot && (!strcasecmp(dot, ".mp3") || !strcasecmp(dot, ".mp2") || !strcasecmp(dot, ".mpga"))) return 0;
     }
+#ifdef __ANDROID__
+    {   /* 2.3 Android: really try it - what libsndfile cannot open goes to Android's own decoders (wav.c) */
+        SF_INFO i;
+        memset(&i, 0, sizeof i);
+        SNDFILE *f = sf_open(path, SFM_READ, &i);
+        if (!f) return 0;
+        sf_close(f);
+    }
+#endif
     return 1;
 }

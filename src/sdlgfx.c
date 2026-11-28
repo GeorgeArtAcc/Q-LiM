@@ -1774,7 +1774,7 @@ static bool      g_have_held;
  *  - hold one finger still for 0.5 s and lift it -> right click (menus); hold, then slide = the normal drag;
  *  - fingers that land on a fader (the UI marks them: GfxTouchZone) each move their own fader (GfxTouchFinger);
  *  - two fingers in the waveform (GfxTouchPinchZone) -> pinch = zoom, slide = move (GfxTouchPinch);
- *  - two fingers elsewhere: moved up/down -> the mouse wheel; tapped -> right click.
+ *  - two fingers elsewhere: tapped -> right click (one finger scrolls the clips and the library: ui.c).
  * Before a gesture the left button already pressed by the first finger is let go OFF the screen, so it does not
  * become a click. Changes are fed one per frame, like real mouse events (see poll_events). */
 #define T_MAXF 10
@@ -1904,7 +1904,8 @@ static void touch_event(const SDL_Event *e)
             float dy = e->tfinger.dy * (float)g_drawable_h / (float)t_nf;   /* both fingers report: average */
             t_two_dy += dy;
             if (fabsf(t_two_dy) > (float)g_drawable_h * 0.02f) t_two_moved = true;
-            if (t_two_moved) g_wheel += dy / ((float)g_drawable_h * 0.035f);
+            /* 2.3: no wheel from two fingers any more - one finger scrolls the clips and lists, two fingers are
+             * for the waveform (pinch) */
         }
     } else if (e->type == SDL_FINGERUP) {
         int k = t_find(e->tfinger.fingerId);

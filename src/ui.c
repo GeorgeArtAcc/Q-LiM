@@ -276,6 +276,7 @@ static bool  g_footer_hidden = false;
 bool g_phone = false;                 /* 2.3: the phone layout (Android / ARM Linux): tabs at the bottom */
 int  g_phone_tab = PHONE_TAB_CLIPS;
 int  g_iface_mode = 0;                /* 0 Auto, 1 Phone, 2 Desktop */
+bool g_phone_more = false;            /* 2.3 phone: "More" shows the menu bar (File, Edit, Play, Routing) */
 /* Plugins (step 33): an FX strip above the faders of every channel */
 bool      g_fx_open = false;
 static bool      g_fx_toggle_req = false;     /* the FX button was pressed - applied before the frame's layout */
@@ -2987,8 +2988,25 @@ static void ui_draw_world(Session *s)
                 fb_enter(g_fb, g_lib_dir_pending);
             g_lib_dir_pending = -1;
         }
+        static bool grid_press = false;         /* pressed anywhere among the clips (also on an empty cell) */
+        static Vector2 gp0;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GfxTouchFingers() > 0 &&
+            CheckCollisionPointRec(GetMousePosition(), (Rectangle){ L.grid_x, L.grid_y, L.grid_w, L.grid_h })) {
+            grid_press = true; gp0 = GetMousePosition();
+        }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { grid_press = false; g_touch_on_btn = false; }
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) tscroll = 0;
-        else if (tscroll == 0 && g_lib_dir_pending >= 0) {
+        else if (tscroll == 0 && grid_press && !g_touch_on_btn && !g_drag_active && g_dragging_slider < 0) {
+            Vector2 mr = GetMousePosition();
+            float mdx = mr.x - gp0.x, mdy = mr.y - gp0.y;
+            if (mdx * mdx + mdy * mdy > 12.0f * 12.0f && GfxTouchHeldStill() < 0.4) {
+                tscroll = 1;
+                if (g_drag_clip_active) {           /* a quick slide over a clip scrolls; to move it: hold first */
+                    g_drag_clip_active = false; g_drag_clip_src_ch = -1; g_drag_clip_src_scene = -1;
+                    g_cdrag_from_mark = false;
+                }
+            }
+        } else if (tscroll == 0 && g_lib_dir_pending >= 0) {
             Vector2 mr = GetMousePosition();
             if (fabsf(mr.y - g_lib_p0.y) > 12.0f) { tscroll = 2; lib_acc = 0.0f; }
         } else if (tscroll == 0 && (g_drag_clip_active || g_drag_active) && GfxTouchFingers() > 0) {
@@ -3089,6 +3107,8 @@ static void ui_draw_world(Session *s)
         if (g_master_w < MASTER_W) g_master_w = MASTER_W;
     }
     float master_x = screen_w - (g_master_hidden ? 14.0f : g_master_w) - GAP;   /* 1.3.10: hidden = a thin handle */
+    if (g_phone)                                    /* 2.3: the master only on the Mixer tab */
+        master_x = screen_w - (g_phone_tab == PHONE_TAB_MIXER ? g_master_w : 0.0f) - GAP;
     float scene_col_x = GAP + lib_w;
     float channels_x = scene_col_x + SCENE_COL_W + GAP;
     float channels_w = master_x - channels_x - GAP;
@@ -3310,14 +3330,19 @@ static void ui_draw_world(Session *s)
     float footer_y = L.footer_y;
     /* the buttons on the left (Stop, Loop, MIDI, SCROLL, QUEUE) always have room: with a hidden panel they sit at the very bottom */
     float side_y = !footer_on ? grid_bottom - CHANNEL_FOOTER_H : footer_y + (g_fx_open ? FX_STRIP_H : 0.0f);   /* the FX strip does not move the buttons */
+    bool side_btns = !g_phone || footer_on;          /* 2.3 phone: Stop is in the tab bar; the rest on the Mixer tab */
+    if (!side_btns) side_y = footer_y + 2;
 
+    if (MENU_BAR_H_BASE > 0) {               /* 2.3 phone: the menu bar only after "More" */
     GfxUnzoomBegin();                        /* 1.3.10: the menu bar keeps its size */
     draw_menu_bar(s, GetScreenWidth());
     GfxUnzoomEnd();
+    }
     GfxUnzoomBegin();                        /* 1.3.12: the top bar (DSP, logo, BPM) keeps its size too */
     draw_top_bar(GetScreenWidth());
     GfxUnzoomEnd();
 
+    if (side_btns) {
     draw_stop_button(s, scene_col_x, side_y, SCENE_COL_W, CLIP_HEADER_H);
 
     {
@@ -3400,6 +3425,7 @@ static void ui_draw_world(Session *s)
             g_fx_toggle_req = true;   /* step 36b: changed at the start of the next frame (otherwise 1 frame is misplaced) */
         }
     }
+    }   /* side_btns */
 
     draw_scene_header(scene_col_x, grid_top, SCENE_COL_W, CLIP_HEADER_H);
 
@@ -3693,7 +3719,9 @@ static void ui_draw_world(Session *s)
         }
     }
 
-    if (g_master_hidden) {                   /* 1.3.10: a thin handle - click or drag left = the master again */
+    if (g_phone) {                           /* 2.3: the phone: the master on the Mixer tab, no handle */
+        if (g_phone_tab == PHONE_TAB_MIXER) draw_master(s, master_x, grid_top, g_master_w, grid_bottom - grid_top);
+    } else if (g_master_hidden) {            /* 1.3.10: a thin handle - click or drag left = the master again */
         Rectangle hr = { master_x, grid_top, 14.0f, grid_bottom - grid_top };
         bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_audio_dlg_open && !g_drag_active &&
                        !g_drag_clip_active && g_dragging_slider < 0;
@@ -3710,7 +3738,7 @@ static void ui_draw_world(Session *s)
 
     /* the left edge of the master: it is dragged (wider = balance and MUTE); double click = the usual width;
      * 1.3.10: dragged far to the right = hidden */
-    if (!g_master_hidden) {
+    if (!g_master_hidden && !g_phone) {
         Rectangle grip = { master_x - 2, grid_top, 6, grid_bottom - grid_top };   /* does not overlap the scrollbar on the left */
         bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_audio_dlg_open &&
                        g_sb_drag == 0 && !g_drag_active && !g_drag_clip_active && g_dragging_slider < 0 &&
@@ -3825,7 +3853,8 @@ static void ui_draw_world(Session *s)
 
     carry_draw_ghost(s);                                   /* 1.4.17 */
 
-    draw_bottom_bar(screen_w, screen_h);
+    if (g_phone) draw_phone_tabbar(s, screen_w, screen_h);
+    else draw_bottom_bar(screen_w, screen_h);
     draw_audio_lost_banner(screen_w);
     draw_flash(screen_w);
 

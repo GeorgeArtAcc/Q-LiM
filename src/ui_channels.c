@@ -213,6 +213,8 @@ static void fader_draw_ghosts(Session *s, int ch, Rectangle sr, float pos)
 }
 
 /* true = the value changed (*pos is the new one) */
+bool g_touch_on_btn;   /* 2.3 touch: this press started on a clip's play / stop button (ui.c: no scrolling) */
+
 /* 2.3 touch: the other fingers (not the first, which is the mouse) on faders - each moves its own fader */
 #define TF_MAX 10
 static struct { long long id; int fader; float x0, y0, v0; } g_tf[TF_MAX];
@@ -525,6 +527,8 @@ static void draw_clip_cell_impl(Session *s, int ch, int scene,
     float btn_x    = x;                 /* exactly in line with the left edge of the channel header */
     float btn_y    = y;
     Rectangle btn_rect = { btn_x, btn_y, btn_size, btn_size };
+    /* 2.3 touch: a finger that lands on a play / stop button presses it - it does not start scrolling the clips */
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), btn_rect)) g_touch_on_btn = true;
 
     Vector2 c = { btn_x + btn_size/2, btn_y + btn_size/2 };
     float tri_s = btn_size * 0.28f;
