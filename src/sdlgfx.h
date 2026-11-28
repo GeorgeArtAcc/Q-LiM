@@ -186,6 +186,13 @@ extern bool g_gfx_hover_filter;       /* 1.3.11: Eco - the hover checks go throu
 bool GfxHoverCheck(Vector2 p, Rectangle r);
 void GfxHoverLayer(Rectangle r);     /* 1.3.12: Eco - something is drawn on top here: what was under the mouse below it does not count */
 Vector2 GfxMouseTrue(void);           /* 1.3.12: the real mouse even in Eco (for "is the mouse over a popup" checks) */
+/* 2.3 touch (Android; on other systems these answer "nothing"): */
+void GfxTouchZone(Rectangle r);           /* fingers landing here (faders) are not gestures: each drives its own */
+void GfxTouchPinchZone(Rectangle r);      /* two fingers here = pinch (the waveform) */
+bool GfxTouchPinch(float *scale, float *center_x, float *dx);   /* this frame's pinch: size change, middle, sideways */
+int  GfxTouchFingers(void);
+bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh);   /* the fingers after the first */
+double GfxTouchHeldStill(void);           /* how long the first finger stayed still before it moved (s) */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */
 {
     return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;

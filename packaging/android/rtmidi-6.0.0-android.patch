@@ -1,0 +1,159 @@
+Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
+RtMidi 6.0.0 (MIT licence) for Android: JNI from SDL, no Handler, local references freed, a failed open is checked.
+
+diff --git a/RtMidi.cpp b/RtMidi.cpp
+index 0c3dcbe..dcefc03 100644
+--- a/RtMidi.cpp
++++ b/RtMidi.cpp
+@@ -4857,34 +4857,11 @@ static std::vector<jobject> androidMidiDevices;
+ //  Class Definitions: MidiInAndroid
+ //*********************************************************************//
+ 
++/* Q-LiM: the JNI environment comes from SDL (JNI_GetCreatedJavaVMs is not in the NDK before Android 12) */
++extern "C" JNIEnv *qlim_android_env(void);
+ static JNIEnv* androidGetThreadEnv() {
+-  // Every Android app has only one JVM. Calling JNI_GetCreatedJavaVMs
+-  // will retrieve the JVM running the app.
+-  jsize jvmsFound = 0;
+-  JavaVM jvms[1];
+-  JavaVM* pjvms = jvms;
+-  jint result = JNI_GetCreatedJavaVMs(&pjvms, 1, &jvmsFound);
+-
+-  // Something went terribly wrong, no JVM was found
+-  if (jvmsFound != 1 || result != JNI_OK) {
+-      LOGE("No JVM found");
+-      return NULL;
+-  }
+-
+-  // Get the JNIEnv for the current thread
+-  JNIEnv* env = NULL;
+-  int rc = pjvms->GetEnv((void**)&env, JNI_VERSION_1_6);
+-
+-  // The current thread was not attached to the JVM. Add it to the JVM
+-  if (rc == JNI_EDETACHED) {
+-      pjvms->AttachCurrentThreadAsDaemon(&env, NULL);
+-  }
+-
+-  // Neither way to retrieve the JNIEnv worked
+-  if (env == NULL) {
+-      LOGE("Unable to retrieve JNI environment");
+-  }
+-
++  JNIEnv *env = qlim_android_env();
++  if (env == NULL) LOGE("Unable to retrieve JNI environment");
+   return env;
+ }
+ 
+@@ -4914,6 +4891,7 @@ static jobject androidGetMidiManager(JNIEnv *env, jobject context) {
+ }
+ 
+ static void androidRefreshMidiDevices(JNIEnv *env, jobject context, bool isOutput) {
++  env->PushLocalFrame(256);   // Q-LiM
+   // Remove all midi devices
+   for (jobject jMidiDevice : androidMidiDevices) {
+     env->DeleteGlobalRef(jMidiDevice);
+@@ -4939,7 +4917,9 @@ static void androidRefreshMidiDevices(JNIEnv *env, jobject context, bool isOutpu
+       if (numPorts > 0) {
+           androidMidiDevices.push_back(env->NewGlobalRef(jDeviceInfo));
+       }
++      env->DeleteLocalRef(jDeviceInfo);   // Q-LiM
+   }
++  env->PopLocalFrame(NULL);   // Q-LiM
+ }
+ 
+ 
+@@ -4947,6 +4927,7 @@ extern "C"
+ JNIEXPORT void JNICALL
+ Java_com_yellowlab_rtmidi_MidiDeviceOpenedListener_midiDeviceOpened(JNIEnv *env, jclass clazz,
+                                                                     jobject midi_device, jlong targetPtr, jboolean isOutput) {
++  if (midi_device == NULL) { LOGE("The MIDI device could not be opened"); return; }   // Q-LiM
+   if (isOutput) {
+     auto midiOut = reinterpret_cast<MidiOutAndroid*>(targetPtr);
+     AMidiDevice_fromJava(env, midi_device, &midiOut->sendDevice);
+@@ -4961,6 +4942,7 @@ Java_com_yellowlab_rtmidi_MidiDeviceOpenedListener_midiDeviceOpened(JNIEnv *env,
+ 
+ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
+     auto env = androidGetThreadEnv();
++    env->PushLocalFrame(64);   // Q-LiM
+     auto context = androidGetContext(env);
+     auto midiMgr = androidGetMidiManager(env, context);
+ 
+@@ -4968,13 +4950,14 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
+     auto midiMgrClass = env->GetObjectClass(midiMgr);
+     auto openDevicesMethod = env->GetMethodID(midiMgrClass, "openDevice", "(Landroid/media/midi/MidiDeviceInfo;Landroid/media/midi/MidiManager$OnDeviceOpenedListener;Landroid/os/Handler;)V");
+ 
+-    auto handlerClass = env->FindClass("android/os/Handler");
+-    auto handlerCtor = env->GetMethodID(handlerClass, "<init>", "()V");
+-    auto handler = env->NewObject(handlerClass, handlerCtor);
++    // Q-LiM: no Handler - this thread has no Looper ("new Handler()" would throw); null = Android's main thread
++    jobject handler = NULL;
+ 
+     auto listenerClass = env->FindClass("com/yellowlab/rtmidi/MidiDeviceOpenedListener");
+     if (!listenerClass) {
+       LOGE("Midi listener class not found com.yellowlab.rtmidi.MidiDeviceOpenedListener. Did you forget to add it to your APK?");
++      if (env->ExceptionCheck()) env->ExceptionClear();   // Q-LiM
++      env->PopLocalFrame(NULL);   // Q-LiM
+       return;
+     }
+ 
+@@ -4983,7 +4966,8 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
+     auto listener = env->NewObject(listenerClass, listenerCtor, targetPtr, isOutput);
+ 
+     env->CallVoidMethod(midiMgr, openDevicesMethod, deviceInfo, listener, handler);
+-    env->DeleteLocalRef(handler);
++    if (env->ExceptionCheck()) env->ExceptionClear();   // Q-LiM
++    env->PopLocalFrame(NULL);   // Q-LiM
+ }
+ 
+ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
+@@ -4992,6 +4976,7 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
+     return "";
+   }
+ 
++  env->PushLocalFrame(32);   // Q-LiM
+   // String deviceName = devInfo.getProperties().getString(MidiDeviceInfo.PROPERTY_NAME);
+   auto deviceInfoClass = env->FindClass("android/media/midi/MidiDeviceInfo");
+   auto getPropsMethod = env->GetMethodID(deviceInfoClass, "getProperties", "()Landroid/os/Bundle;");
+@@ -5001,10 +4986,12 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
+   auto getStringMethod = env->GetMethodID(bundleClass, "getString", "(Ljava/lang/String;)Ljava/lang/String;");
+   auto jPortName = (jstring) env->CallObjectMethod(bundle, getStringMethod, env->NewStringUTF("name"));
+ 
+-  auto portNameChars = env->GetStringUTFChars(jPortName, NULL);
+-  auto name = std::string(portNameChars);
+-  env->ReleaseStringUTFChars(jPortName, portNameChars);
+-
++  std::string name = "MIDI device";   // Q-LiM: a device without a name
++  if (jPortName) {
++    auto portNameChars = env->GetStringUTFChars(jPortName, NULL);
++    if (portNameChars) { name = std::string(portNameChars); env->ReleaseStringUTFChars(jPortName, portNameChars); }
++  }
++  env->PopLocalFrame(NULL);   // Q-LiM
+   return name;
+ }
+ 
+@@ -5020,10 +5007,12 @@ void MidiInAndroid :: initialize( const std::string& clientName ) {
+ 
+ void MidiInAndroid :: connect() {
+   auto env = androidGetThreadEnv();
++  env->PushLocalFrame(32);   // Q-LiM
+   auto context = androidGetContext(env);
+   androidRefreshMidiDevices(env, context, true);
+ 
+   env->DeleteLocalRef(context);
++  env->PopLocalFrame(NULL);   // Q-LiM
+ }
+ 
+ MidiInAndroid :: ~MidiInAndroid() {
+@@ -5198,10 +5187,12 @@ void MidiOutAndroid :: initialize( const std::string& clientName ) {
+ 
+ void MidiOutAndroid :: connect() {
+   auto env = androidGetThreadEnv();
++  env->PushLocalFrame(32);   // Q-LiM
+   auto context = androidGetContext(env);
+   androidRefreshMidiDevices(env, context, false);
+ 
+   env->DeleteLocalRef(context);
++  env->PopLocalFrame(NULL);   // Q-LiM
+ }
+ 
+ MidiOutAndroid :: ~MidiOutAndroid() {

@@ -118,3 +118,6 @@ void qa_ask_all_files(void)
 {
     call("askAllFiles", "()V", true, 0, NULL, NULL, NULL);
 }
+
+/* for RtMidi's Android part (packaging/android/rtmidi-6.0.0-android.patch): the JNI environment of this thread */
+JNIEnv *qlim_android_env(void) { return (JNIEnv *)SDL_AndroidGetJNIEnv(); }

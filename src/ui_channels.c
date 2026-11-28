@@ -213,10 +213,45 @@ static void fader_draw_ghosts(Session *s, int ch, Rectangle sr, float pos)
 }
 
 /* true = the value changed (*pos is the new one) */
+/* 2.3 touch: the other fingers (not the first, which is the mouse) on faders - each moves its own fader */
+#define TF_MAX 10
+static struct { long long id; int fader; float x0, y0, v0; } g_tf[TF_MAX];
+static int g_tf_n;
+
+static bool fader_touch(int id, Rectangle sr, Rectangle hit, float *pos)
+{
+    GfxTouchZone(hit);
+    long long fid; Vector2 p, p0; bool fresh;
+    bool alive[TF_MAX] = { false };
+    bool changed = false;
+    for (int i = 0; GfxTouchFinger(i, &fid, &p, &p0, &fresh); ++i) {
+        int k = -1;
+        for (int j = 0; j < g_tf_n; ++j) if (g_tf[j].id == fid) { k = j; break; }
+        if (k >= 0 && fresh && (g_tf[k].x0 != p0.x || g_tf[k].y0 != p0.y)) g_tf[k].fader = -1;   /* an old entry: numbers are reused */
+        if (fresh && (k < 0 || g_tf[k].fader == -1) && CheckCollisionPointRec(p0, hit) && !g_ctx_open && !g_ti_active) {
+            if (k < 0 && g_tf_n < TF_MAX) k = g_tf_n++;
+            if (k >= 0) { g_tf[k].id = fid; g_tf[k].fader = id; g_tf[k].x0 = p0.x; g_tf[k].y0 = p0.y; g_tf[k].v0 = *pos; }
+        }
+        if (k < 0) continue;
+        alive[k] = true;
+        if (g_tf[k].fader != id || sr.height < 1.0f) continue;
+        float v = g_tf[k].v0 + (g_tf[k].y0 - p.y) / sr.height;
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        if (fabsf(v - FADER_UNITY_POS) < 0.008f) v = FADER_UNITY_POS;
+        if (v != *pos) { *pos = v; changed = true; }
+    }
+    /* fingers that are gone are forgotten (only the entries of this fader: the others check their own) */
+    for (int j = g_tf_n - 1; j >= 0; --j)
+        if (g_tf[j].fader == -1 || (g_tf[j].fader == id && !alive[j])) g_tf[j] = g_tf[--g_tf_n];
+    return changed;
+}
+
 static bool fader_input(int id, Rectangle sr, float *pos)
 {
     Vector2 m = GetMousePosition();
     Rectangle hit = { sr.x - 3, sr.y - 4, sr.width + 6, sr.height + 8 };
+    if (fader_touch(id, sr, hit, pos)) return true;
     if (CheckCollisionPointRec(m, hit) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
         !g_ctx_open && !g_ti_active && !g_audio_dlg_open) {
         double now = GetTime();

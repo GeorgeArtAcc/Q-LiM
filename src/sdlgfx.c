@@ -755,6 +755,9 @@ static int  g_tgt_w, g_tgt_h;
 static bool g_frame_active;              /* Eco: a button, the wheel or a key in this frame (the mouse "counts") */
 static float g_hov_area;                 /* (1.3.11, see GfxHoverCheck) */
 static bool g_eco_full = true;           /* draw everything at the next eco frame */
+#ifdef __ANDROID__
+static double g_redraw_until;            /* 2.3: draw everything until then (Android may lose the picture) */
+#endif
 enum { RC_CLEAR, RC_RECTS, RC_GEOM, RC_COPY, RC_SHAPE };
 typedef struct {
     unsigned char type, has_clip;
@@ -1766,25 +1769,47 @@ static SDL_Event g_held;          /* mouse: an event left for the next frame (se
 static bool      g_have_held;
 
 #ifdef __ANDROID__
-/* 2.3 Android: gestures on top of SDL's "one finger = left mouse button" (a phone/tablet has no right button
- * and no wheel):
- *  - hold one finger still for 0.5 s -> right click (menus);
- *  - two fingers moved up/down -> the mouse wheel (scrolling); two fingers tapped -> right click.
- * Before such a gesture the left button already pressed by the first finger is let go OFF the screen, so it
- * does not become a click. Changes are fed one per frame, like real mouse events (see poll_events). */
-static int    t_n;                    /* fingers down */
-static SDL_FingerID t_id0;            /* the first finger */
+/* 2.3 Android: touch on top of SDL's "the first finger = the left mouse button" (a phone has no right button,
+ * no wheel and many fingers):
+ *  - hold one finger still for 0.5 s and lift it -> right click (menus); hold, then slide = the normal drag;
+ *  - fingers that land on a fader (the UI marks them: GfxTouchZone) each move their own fader (GfxTouchFinger);
+ *  - two fingers in the waveform (GfxTouchPinchZone) -> pinch = zoom, slide = move (GfxTouchPinch);
+ *  - two fingers elsewhere: moved up/down -> the mouse wheel; tapped -> right click.
+ * Before a gesture the left button already pressed by the first finger is let go OFF the screen, so it does not
+ * become a click. Changes are fed one per frame, like real mouse events (see poll_events). */
+#define T_MAXF 10
+typedef struct { SDL_FingerID id; float x, y, x0, y0; bool zone, isnew; } TFinger;
+static TFinger t_f[T_MAXF];
+static int    t_nf;                   /* fingers down (t_f[0..t_nf-1]) */
+static SDL_FingerID t_id0;            /* the first finger (= the mouse) */
+static bool   t_have0;
 static float  t_x0, t_y0, t_x, t_y;   /* the first finger: where it started / where it is (physical pixels) */
-static double t_t0, t_two_t0;
+static double t_t0, t_tmove;          /* when it landed / when it first moved (0 = not yet) */
 static bool   t_swallow;              /* SDL's own touch-mouse events are ignored until all fingers are up */
-static bool   t_two, t_two_moved;
-static float  t_two_dy;
+static int    t_two;                  /* 0, 1 = two-finger wheel/tap, 2 = pinch */
+static bool   t_two_moved;
+static double t_two_t0;
+static float  t_two_dy, t_pinch_d0, t_pinch_cx0;
+static float  t_pinch_scale = 1.0f, t_pinch_dx;   /* this frame */
+static bool   t_pinch_on;
 static int    t_inj;                  /* 1 = let the left button go off-screen, 2 = right press, 3 = right release,
                                          4 = put the pointer back */
 static bool   t_want_rmb;
 static float  t_ix, t_iy;
+#define T_MAXZ 64
+static SDL_FRect t_zone[T_MAXZ], t_zone_next[T_MAXZ];
+static int    t_nzone, t_nzone_next;
+static SDL_FRect t_pz, t_pz_next;     /* the pinch area (w = 0: none) */
 
 static double t_now(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+static bool t_in(const SDL_FRect *r, float x, float y) { return r->w > 0 && x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h; }
+static bool t_in_zone(float x, float y)
+{
+    for (int i = 0; i < t_nzone; ++i) if (t_in(&t_zone[i], x, y)) return true;
+    return false;
+}
+static int t_find(SDL_FingerID id) { for (int i = 0; i < t_nf; ++i) if (t_f[i].id == id) return i; return -1; }
+static float t_lim(void) { return (float)g_drawable_w * 0.012f; }
 
 /* one queued change per frame; true = a mouse button changed in this frame */
 static bool touch_inject(void)
@@ -1813,62 +1838,171 @@ static bool touch_inject(void)
     return false;
 }
 
+static void touch_two_start(double now)
+{
+    /* both fingers in the waveform -> pinch; otherwise wheel / tap */
+    TFinger *a = &t_f[0], *b = &t_f[1];
+    t_two = (t_in(&t_pz, a->x0, a->y0) && t_in(&t_pz, b->x0, b->y0)) ? 2 : 1;
+    t_two_t0 = now; t_two_moved = false; t_two_dy = 0.0f;
+    t_pinch_d0 = hypotf(a->x - b->x, a->y - b->y);
+    t_pinch_cx0 = (a->x + b->x) * 0.5f;
+    if (!t_swallow) {                         /* the first finger's left press must not click */
+        t_swallow = true;
+        t_ix = t_x; t_iy = t_y;
+        if (t_inj == 0) { t_want_rmb = false; t_inj = 1; }
+    }
+}
+
 static void touch_event(const SDL_Event *e)
 {
     float px = e->tfinger.x * (float)g_drawable_w, py = e->tfinger.y * (float)g_drawable_h;
     double now = t_now();
     g_last_input = now;
     if (e->type == SDL_FINGERDOWN) {
-        t_n++;
-        if (t_n == 1) {
-            t_id0 = e->tfinger.fingerId;
+        if (t_nf < T_MAXF && t_find(e->tfinger.fingerId) < 0) {
+            TFinger *f = &t_f[t_nf++];
+            f->id = e->tfinger.fingerId; f->x = f->x0 = px; f->y = f->y0 = py;
+            f->zone = t_in_zone(px, py); f->isnew = true;
+        }
+        if (t_nf == 1) {
+            t_id0 = e->tfinger.fingerId; t_have0 = true;
             t_x0 = t_x = px; t_y0 = t_y = py;
-            t_t0 = now;
-            t_two = false; t_two_moved = false; t_two_dy = 0.0f;
+            t_t0 = now; t_tmove = 0.0;
+            t_two = 0;
             if (t_inj == 0) t_swallow = false;
-        } else if (t_n == 2 && !t_two) {
-            t_two = true; t_two_t0 = now; t_two_moved = false; t_two_dy = 0.0f;
-            if (!t_swallow) {                       /* the first finger's left press must not click */
-                t_swallow = true;
-                t_ix = t_x; t_iy = t_y;
-                if (t_inj == 0) { t_want_rmb = false; t_inj = 1; }
-            }
+        } else if (t_nf == 2 && t_two == 0) {
+            /* a finger on a fader (either of the two) = fader fingers, not a gesture */
+            if (!t_f[0].zone && !t_f[1].zone) touch_two_start(now);
         }
     } else if (e->type == SDL_FINGERMOTION) {
-        if (e->tfinger.fingerId == t_id0) { t_x = px; t_y = py; }
-        if (t_n >= 2 && t_two) {
-            float dy = e->tfinger.dy * (float)g_drawable_h / (float)t_n;   /* both fingers report: average */
+        int k = t_find(e->tfinger.fingerId);
+        if (k >= 0) { t_f[k].x = px; t_f[k].y = py; }
+        if (t_have0 && e->tfinger.fingerId == t_id0) {
+            t_x = px; t_y = py;
+            if (t_tmove == 0.0 && (fabsf(t_x - t_x0) > t_lim() || fabsf(t_y - t_y0) > t_lim())) t_tmove = now;
+        }
+        if (t_two == 1 && t_nf >= 2) {
+            float dy = e->tfinger.dy * (float)g_drawable_h / (float)t_nf;   /* both fingers report: average */
             t_two_dy += dy;
             if (fabsf(t_two_dy) > (float)g_drawable_h * 0.02f) t_two_moved = true;
             if (t_two_moved) g_wheel += dy / ((float)g_drawable_h * 0.035f);
         }
     } else if (e->type == SDL_FINGERUP) {
-        if (t_n > 0) t_n--;
-        if (t_n == 0) {
-            if (t_two && !t_two_moved && now - t_two_t0 < 0.45 && t_inj == 0) {   /* a two-finger tap */
+        int k = t_find(e->tfinger.fingerId);
+        if (k >= 0) { t_f[k] = t_f[t_nf - 1]; t_nf--; }
+        if (t_have0 && e->tfinger.fingerId == t_id0) t_have0 = false;
+        if (t_nf < 2 && t_two == 2) t_two = 3;               /* the pinch ended (not a tap) */
+        if (t_nf == 0) {
+            if (t_two == 1 && !t_two_moved && now - t_two_t0 < 0.45 && t_inj == 0) {   /* a two-finger tap */
                 t_ix = t_x0; t_iy = t_y0;
                 t_inj = 2;
             }
-            t_two = false;
+            t_two = 0;
             if (t_inj == 0) t_swallow = false;
         }
     }
 }
 
-/* the 0.5 s hold, checked every frame */
-static void touch_hold_check(void)
+/* every frame: the pinch of this frame */
+static void touch_frame(void)
 {
-    if (t_n != 1 || t_two || t_swallow || t_inj != 0) return;
-    float lim = (float)g_drawable_w * 0.012f;
-    if (fabsf(t_x - t_x0) > lim || fabsf(t_y - t_y0) > lim) { t_t0 = 1e18; return; }   /* it moved: no hold */
-    if (t_now() - t_t0 >= 0.5) {
-        t_swallow = true;
-        t_ix = t_x; t_iy = t_y;
-        t_want_rmb = true;
-        t_inj = 1;
+    t_pinch_scale = 1.0f; t_pinch_dx = 0.0f; t_pinch_on = false;
+    if (t_two == 2 && t_nf >= 2) {
+        TFinger *a = &t_f[0], *b = &t_f[1];
+        float d = hypotf(a->x - b->x, a->y - b->y), cx = (a->x + b->x) * 0.5f;
+        if (t_pinch_d0 > 10.0f && d > 10.0f) t_pinch_scale = d / t_pinch_d0;
+        t_pinch_dx = cx - t_pinch_cx0;
+        t_pinch_d0 = d; t_pinch_cx0 = cx;
+        t_pinch_on = true;
     }
+    /* the zones the UI marked in the last frame are used for the fingers of the next one */
+    memcpy(t_zone, t_zone_next, sizeof(SDL_FRect) * (size_t)t_nzone_next);
+    t_nzone = t_nzone_next; t_nzone_next = 0;
+    t_pz = t_pz_next; t_pz_next = (SDL_FRect){ 0, 0, 0, 0 };
+}
+
+/* the first finger let go after holding still 0.5 s -> a right click instead of the left release */
+static bool touch_hold_release(void)
+{
+    if (t_two || t_swallow || t_inj != 0 || t_tmove != 0.0) return false;
+    if (t_in_zone(t_x0, t_y0)) return false;                 /* a fader held still: just let go */
+    if (t_now() - t_t0 < 0.5) return false;
+    t_ix = t_x; t_iy = t_y;
+    t_want_rmb = true;
+    t_inj = 1;
+    return true;
 }
 #endif
+
+/* ---- 2.3 touch, for the UI (empty answers where there is no touch) ---- */
+void GfxTouchZone(Rectangle r)
+{
+#ifdef __ANDROID__
+    if (t_nzone_next < T_MAXZ) t_zone_next[t_nzone_next++] = (SDL_FRect){ r.x * g_scale, r.y * g_scale, r.width * g_scale, r.height * g_scale };
+#else
+    (void)r;
+#endif
+}
+void GfxTouchPinchZone(Rectangle r)
+{
+#ifdef __ANDROID__
+    t_pz_next = (SDL_FRect){ r.x * g_scale, r.y * g_scale, r.width * g_scale, r.height * g_scale };
+#else
+    (void)r;
+#endif
+}
+bool GfxTouchPinch(float *scale, float *center_x, float *dx)
+{
+#ifdef __ANDROID__
+    if (!t_pinch_on) return false;
+    if (scale) *scale = t_pinch_scale;
+    if (center_x) *center_x = t_pinch_cx0 / g_scale;
+    if (dx) *dx = t_pinch_dx / g_scale;
+    return true;
+#else
+    (void)scale; (void)center_x; (void)dx;
+    return false;
+#endif
+}
+int GfxTouchFingers(void)
+{
+#ifdef __ANDROID__
+    return t_nf;
+#else
+    return 0;
+#endif
+}
+/* finger i (not the first one, which is the mouse): its id, where it is and where it landed; *fresh = it landed
+ * in this frame. false = no such finger. */
+bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh)
+{
+#ifdef __ANDROID__
+    int k = -1, n = 0;
+    for (int j = 0; j < t_nf; ++j) {
+        if (t_have0 && t_f[j].id == t_id0) continue;
+        if (n++ == i) { k = j; break; }
+    }
+    if (k < 0) return false;
+    if (id) *id = (long long)t_f[k].id;
+    if (pos) *pos = (Vector2){ t_f[k].x / g_scale, t_f[k].y / g_scale };
+    if (start) *start = (Vector2){ t_f[k].x0 / g_scale, t_f[k].y0 / g_scale };
+    if (fresh) *fresh = t_f[k].isnew;
+    return true;
+#else
+    (void)i; (void)id; (void)pos; (void)start; (void)fresh;
+    return false;
+#endif
+}
+/* how long the first finger was held still before it moved (s); 0 with a mouse */
+double GfxTouchHeldStill(void)
+{
+#ifdef __ANDROID__
+    if (!t_have0 && t_tmove == 0.0) return 0.0;
+    return (t_tmove != 0.0 ? t_tmove : t_now()) - t_t0;
+#else
+    return 0.0;
+#endif
+}
 
 static void poll_events(void)
 {
@@ -1890,8 +2024,13 @@ static void poll_events(void)
      * After a button event everything mouse-related (button/motion) is left for the next frame. */
     bool btn_now = false;
 #ifdef __ANDROID__
-    touch_hold_check();
+    for (int j = 0; j < t_nf; ++j) t_f[j].isnew = false;
+    touch_frame();
     if (touch_inject()) btn_now = true;
+    if (g_redraw_until > 0.0) {                      /* after Android gave the screen back: draw everything */
+        if (t_now() < g_redraw_until) { g_eco_full = true; g_push_all = true; g_last_input = t_now(); }
+        else g_redraw_until = 0.0;
+    }
 #endif
     for (;;) {
         if (g_have_held) { e = g_held; g_have_held = false; }
@@ -1904,6 +2043,15 @@ static void poll_events(void)
         if (t_swallow && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) &&
             (e.type == SDL_MOUSEMOTION ? e.motion.which : e.button.which) == SDL_TOUCH_MOUSEID)
             continue;
+        if (e.type == SDL_MOUSEBUTTONUP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT &&
+            touch_hold_release()) {                  /* held still and let go: a right click instead */
+            t_swallow = true;
+            continue;
+        }
+        if (e.type == SDL_APP_DIDENTERFOREGROUND || e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET ||
+            (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SHOWN ||
+                                           e.window.event == SDL_WINDOWEVENT_RESTORED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)))
+            g_redraw_until = t_now() + 2.0;
 #endif
         bool is_btn = e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP;
         if (btn_now && (is_btn || e.type == SDL_MOUSEMOTION)) {

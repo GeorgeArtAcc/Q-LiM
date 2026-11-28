@@ -2396,6 +2396,8 @@ void draw_waveform_zone(Session *s,
                                     * dragging and does not stop at the screen edge; it comes back where it was */
 
     bool can_start = !g_ctx_open && !g_ti_active && !g_audio_dlg_open && g_dragging_loop_marker == 0;
+    float pinch_s = 1.0f, pinch_cx = 0.0f, pinch_dx = 0.0f;
+    GfxTouchPinchZone(wave_area);                                  /* 2.3 touch: two fingers here = pinch */
     bool start_left   = click_ruler && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     /* double click on the seconds bar = play from there (the Start marker does not move) */
     {
@@ -2472,6 +2474,30 @@ void draw_waveform_zone(Session *s,
 
             session_set_wave_zoom(s, g_selected_ch, g_selected_scene, new_zoom);
             session_set_wave_scroll(s, g_selected_ch, g_selected_scene, (size_t)(int64_t)llround(clamped));
+        }
+    } else if (can_start && GfxTouchPinch(&pinch_s, &pinch_cx, &pinch_dx)) {
+        /* 2.3 touch: two fingers = pinch to zoom (around their middle), slide sideways = move the view */
+        if (g_wave_follow) {
+            float sec = g_follow_sec / (pinch_s > 0.01f ? pinch_s : 1.0f);
+            g_follow_sec = sec < 2.0f ? 2.0f : (sec > FOLLOW_SEC_MAX ? FOLLOW_SEC_MAX : sec);
+        } else {
+            float rel_x = pinch_cx - x;
+            if (rel_x < 0) rel_x = 0;
+            if (rel_x > w) rel_x = w;
+            float ratio = rel_x / w;
+            double anchor = (double)scroll_frame + (double)ratio * (double)visible_frames;
+            float new_zoom = zoom * pinch_s;
+            if (new_zoom < WAVE_ZOOM_MIN) new_zoom = WAVE_ZOOM_MIN;
+            if (new_zoom > max_zoom) new_zoom = max_zoom;
+            size_t nv = (size_t)((double)total_frames / (double)new_zoom);
+            if (nv < WAVE_MIN_VISIBLE) nv = WAVE_MIN_VISIBLE;
+            if (nv > 3 * total_frames) nv = 3 * total_frames;
+            double ns = anchor - (double)ratio * (double)nv - (double)pinch_dx * (double)nv / (double)w;
+            double maxs = (double)(view_hi - (int64_t)nv);
+            if (ns > maxs) ns = maxs;
+            if (ns < (double)view_lo) ns = (double)view_lo;
+            session_set_wave_zoom(s, g_selected_ch, g_selected_scene, new_zoom);
+            session_set_wave_scroll(s, g_selected_ch, g_selected_scene, (size_t)(int64_t)llround(ns));
         }
     } else if (in_area && can_start && g_wave_follow) {
         float wheel = GetMouseWheelMove();          /* follow: the wheel zooms in/out */

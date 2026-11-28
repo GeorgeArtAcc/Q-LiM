@@ -16,7 +16,7 @@ LOCAL_C_INCLUDES := $(Q)/src/android $(Q)/src $(Q)/third_party/rubberband $(Q)/t
                     $(Q)/third_party/clap/include $(Q)/third_party/vst3 $(Q)/third_party/signalsmith \
                     $(Q)/third_party/signalsmith/linear/include $(QLIM_RTMIDI)
 # Linux-only parts -> stand-ins: PipeWire + LV2 (win/stubs_win.c), plugin windows (mac/plugwin_mac.c),
-# PortAudio -> android/pa_android.c (SDL audio), RtMidi without a system MIDI (its "dummy" - MIDI comes later)
+# PortAudio -> android/pa_android.c (SDL audio), RtMidi with Android's own MIDI (AMidi, USB MIDI devices)
 LOCAL_SRC_FILES := \
     $(addprefix $(Q)/src/, main.c audio.c session.c wav.c ui.c filebrowser.c project.c settings.c theme.c stream.c \
         diskinfo.c dsp_meter.c devwatch.c stream_sndfile.c stream_resample.c mixer.c midiq.c midimap.c smf.c peaks.c \
@@ -27,11 +27,11 @@ LOCAL_SRC_FILES := \
         midi.cpp host_vst3.cpp pitchshift.cpp) \
     $(Q)/third_party/rubberband/single/RubberBandSingle.cpp \
     $(QLIM_RTMIDI)/RtMidi.cpp
-LOCAL_CFLAGS := -O2 -DHAVE_RUBBERBAND -Wall -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
+LOCAL_CFLAGS := -O2 -DHAVE_RUBBERBAND -D__AMIDI__ -Wall -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
                 -Wno-unused-variable -Wno-sign-compare
 LOCAL_CONLYFLAGS := -std=c11
 LOCAL_CPPFLAGS := -std=c++2b -fexceptions -frtti
 LOCAL_SHARED_LIBRARIES := SDL2 SDL2_ttf
 LOCAL_STATIC_LIBRARIES := sndfile
-LOCAL_LDLIBS := -llog -landroid -lOpenSLES -ldl -lm
+LOCAL_LDLIBS := -llog -landroid -lamidi -lOpenSLES -ldl -lm
 include $(BUILD_SHARED_LIBRARY)

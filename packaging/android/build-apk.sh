@@ -19,6 +19,10 @@ clone https://github.com/libsdl-org/SDL.git      SDL      release-2.30.9
 clone https://github.com/libsdl-org/SDL_ttf.git  SDL_ttf  release-2.22.0
 clone https://github.com/libsndfile/libsndfile.git libsndfile 1.2.2
 clone https://github.com/thestk/rtmidi.git        rtmidi   6.0.0
+# RtMidi's Android MIDI with Q-LiM's fixes (JNI from SDL, no Handler, local references freed)
+if ! grep -q "qlim_android_env" rtmidi/RtMidi.cpp; then
+    git -C rtmidi apply "$ROOT/packaging/android/rtmidi-6.0.0-android.patch"
+fi
 
 # ---- libsndfile (WAV, AIFF, CAF ... - no FLAC/OGG/MP3 in this first step) ----
 if [ ! -f sndfile/lib/libsndfile.a ]; then
@@ -60,6 +64,9 @@ sed -i -e 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses
        -e 's|android:name="SDLActivity"|android:name="QlimActivity"\n            android:screenOrientation="sensorLandscape"|' "$M"
 # Q-LiM's activity: SDL's + Android's Open/Save windows and the "All files access" page (see QlimActivity.java)
 cp "$ROOT/packaging/android/QlimActivity.java" "$P/app/src/main/java/org/libsdl/app/"
+mkdir -p "$P/app/src/main/java/com/yellowlab/rtmidi"
+cp "$ROOT/packaging/android/MidiDeviceOpenedListener.java" "$P/app/src/main/java/com/yellowlab/rtmidi/"
+sed -i 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses-permission android:name="android.permission.VIBRATE" />\n    <uses-feature android:name="android.software.midi" android:required="false" />|' "$M"
 mkdir -p "$P/app/src/main/assets"
 cp "$ROOT/assets/DejaVuSans.ttf" "$P/app/src/main/assets/"
 # the icon (if ImageMagick is there; otherwise SDL's)

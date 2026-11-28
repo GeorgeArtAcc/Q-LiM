@@ -169,6 +169,10 @@ int g_hovered_scene   = -1;
 
 bool g_drag_active = false;
 static char g_drag_path[512] = {0};
+static Vector2 g_lib_p0;              /* 2.3 touch: where a library file was grabbed */
+#ifdef __ANDROID__
+static int g_lib_dir_pending = -1;    /* 2.3 touch: the folder pressed in the library */
+#endif
 static char g_drag_name[256] = {0};
 
 bool g_drag_clip_active = false;
@@ -1086,11 +1090,17 @@ static void draw_library(FileBrowser *fb, float x, float y, float w, float h)
                 g_drag_multi = marked && g_libsel_n > 1;            /* a marked one was grabbed -> all marked ones are dragged */
                 if (!g_drag_multi) { libsel_clear(); g_libsel_anchor = idx; }
                 snprintf(g_drag_path, sizeof(g_drag_path), "%s", e->full_path);
+                g_lib_p0 = GetMousePosition();
                 if (g_drag_multi) snprintf(g_drag_name, sizeof(g_drag_name), "%d files", g_libsel_n);
                 else snprintf(g_drag_name, sizeof(g_drag_name), "%s", e->name);
             } else {
                 libsel_clear();
+#ifdef __ANDROID__
+                g_lib_dir_pending = idx;                /* 2.3 touch: opened when the finger lifts (a slide scrolls) */
+                g_lib_p0 = GetMousePosition();
+#else
                 fb_enter(fb, idx);
+#endif
             }
         }
     }
@@ -2928,6 +2938,51 @@ static void ui_draw_world(Session *s)
         was_learn = g_midi_learn_mode;
     }
 
+#ifdef __ANDROID__
+    /* 2.3 touch: a finger slid across the clips or the library scrolls them (like any phone list). To MOVE a clip
+     * or drag a file, hold it still for a moment (0.4 s) and then slide. */
+    {
+        static int tscroll = 0;                 /* 1 = the clips, 2 = the library */
+        static float lib_acc = 0.0f;
+        if (g_lib_dir_pending >= 0 && !IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            Vector2 mr = GetMousePosition();
+            if (tscroll != 2 && g_fb && fabsf(mr.y - g_lib_p0.y) < 12.0f && fabsf(mr.x - g_lib_p0.x) < 12.0f &&
+                g_lib_dir_pending < g_fb->entry_count)
+                fb_enter(g_fb, g_lib_dir_pending);
+            g_lib_dir_pending = -1;
+        }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) tscroll = 0;
+        else if (tscroll == 0 && g_lib_dir_pending >= 0) {
+            Vector2 mr = GetMousePosition();
+            if (fabsf(mr.y - g_lib_p0.y) > 12.0f) { tscroll = 2; lib_acc = 0.0f; }
+        } else if (tscroll == 0 && (g_drag_clip_active || g_drag_active) && GfxTouchFingers() > 0) {
+            Vector2 mr = GetMousePosition();
+            Vector2 p0 = g_drag_clip_active ? g_drag_clip_p0 : g_lib_p0;
+            float mdx = mr.x - p0.x, mdy = mr.y - p0.y;
+            if (mdx * mdx + mdy * mdy > 12.0f * 12.0f && GfxTouchHeldStill() < 0.4) {
+                if (g_drag_clip_active) {
+                    tscroll = 1;
+                    g_drag_clip_active = false; g_drag_clip_src_ch = -1; g_drag_clip_src_scene = -1;
+                    g_cdrag_from_mark = false;
+                } else if (fabsf(mdy) > fabsf(mdx)) {   /* the library: up/down scrolls, sideways still drags the file */
+                    tscroll = 2; lib_acc = 0.0f;
+                    g_drag_active = false; g_drag_multi = false;
+                    g_drag_path[0] = '\0'; g_drag_name[0] = '\0';
+                }
+            }
+        }
+        if (tscroll == 1) {
+            Vector2 d = GetMouseDelta();
+            g_scroll_x -= d.x; g_scroll_y -= d.y;
+            if (g_scroll_x < 0) g_scroll_x = 0;
+            if (g_scroll_y < 0) g_scroll_y = 0;
+        } else if (tscroll == 2 && g_fb) {
+            lib_acc -= GetMouseDelta().y;
+            while (lib_acc >= 22.0f)  { fb_scroll(g_fb, 1);  lib_acc -= 22.0f; }
+            while (lib_acc <= -22.0f) { fb_scroll(g_fb, -1); lib_acc += 22.0f; }
+        }
+    }
+#endif
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         g_dragging_slider = -1;
 
