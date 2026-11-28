@@ -735,6 +735,7 @@ static void android_prepare(void)
     char p[1024];
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* Q-LiM's screen is wide */
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");                  /* Back = Esc, it does not close Q-LiM */
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");   /* 2.3: with the screen locked the main loop runs on (MIDI, launches) */
     if (home && home[0]) {
         mkdir(home, 0755);
         setenv("HOME", home, 1);
@@ -1596,6 +1597,7 @@ int main(int argc, char **argv)
             }
         }
 
+        if (GfxBackgroundTick()) continue;            /* 2.3 Android: screen locked - plays on, draws nothing */
         BeginDrawing();
         ui_draw(session, NULL, NULL);
 

@@ -1,6 +1,6 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Android: there is no PortAudio. This file stands in for <portaudio.h> with ONLY the parts Q-LiM uses; behind it is
- * SDL's audio (on Android SDL uses AAudio, or OpenSL ES on old phones) - see pa_android.c. Same names and meanings. */
+ * Android's own AAudio - see pa_android.c. Same names and meanings. */
 #ifndef QLIM_ANDROID_PORTAUDIO_H
 #define QLIM_ANDROID_PORTAUDIO_H
 #ifdef __cplusplus
@@ -36,7 +36,7 @@ typedef enum PaHostApiTypeId {
     paInDevelopment = 0, paDirectSound = 1, paMME = 2, paASIO = 3, paSoundManager = 4, paCoreAudio = 5,
     paOSS = 7, paALSA = 8, paAL = 9, paBeOS = 10, paWDMKS = 11, paJACK = 12, paWASAPI = 13,
     paAudioScienceHPI = 14, paAudioIO = 15, paPulseAudio = 16,
-    paAndroidSDL = 100                              /* Q-LiM's own: the Android stand-in */
+    paAndroidAAudio = 100                           /* Q-LiM's own: Android's AAudio (android/pa_android.c) */
 } PaHostApiTypeId;
 
 typedef struct PaHostApiInfo {

@@ -1957,6 +1957,36 @@ static bool touch_hold_release(void)
 }
 #endif
 
+/* ---- 2.3 Android: in the background (screen locked, another app on top) Q-LiM keeps running - audio, MIDI,
+ *      launches at a clock time - but draws nothing (there is no screen to draw on) ---- */
+#ifdef __ANDROID__
+static bool g_in_bg;
+#endif
+bool GfxBackgroundTick(void)
+{
+#ifdef __ANDROID__
+    if (!g_in_bg) return false;
+    SDL_Delay(5);
+    poll_events();
+    return true;
+#else
+    return false;
+#endif
+}
+
+/* ---- 2.3 for the phone layout: the screen's shorter side in dp (Android's density-free pixels: a phone is under
+ *      600, a tablet over) and whether a real mouse was used (Samsung DeX, a mouse on a tablet) ---- */
+static bool g_real_mouse;
+float GfxShortSideDp(void)
+{
+    float ddpi = 0.0f;
+    int idx = g_win ? SDL_GetWindowDisplayIndex(g_win) : 0;
+    if (SDL_GetDisplayDPI(idx < 0 ? 0 : idx, &ddpi, NULL, NULL) != 0 || ddpi < 50.0f) ddpi = 160.0f;
+    float sh = (float)(g_drawable_w < g_drawable_h ? g_drawable_w : g_drawable_h);
+    return sh * 160.0f / ddpi;
+}
+bool GfxRealMouseSeen(void) { return g_real_mouse; }
+
 /* ---- 2.3 touch, for the UI (empty answers where there is no touch) ---- */
 void GfxTouchZone(Rectangle r)
 {
@@ -2091,11 +2121,16 @@ static void poll_events(void)
             t_swallow = true;
             continue;
         }
+        if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND) g_in_bg = true;
+        if (e.type == SDL_APP_WILLENTERFOREGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) g_in_bg = false;
         if (e.type == SDL_APP_DIDENTERFOREGROUND || e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET ||
             (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SHOWN ||
                                            e.window.event == SDL_WINDOWEVENT_RESTORED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)))
             g_redraw_until = t_now() + 2.0;
 #endif
+        if ((e.type == SDL_MOUSEBUTTONDOWN && e.button.which != SDL_TOUCH_MOUSEID) ||
+            (e.type == SDL_MOUSEWHEEL && e.wheel.which != SDL_TOUCH_MOUSEID))
+            g_real_mouse = true;                           /* 2.3: a real mouse (DeX, a tablet with a mouse) */
         bool is_btn = e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP;
         if (btn_now && (is_btn || e.type == SDL_MOUSEMOTION)) {
             g_held = e; g_have_held = true;

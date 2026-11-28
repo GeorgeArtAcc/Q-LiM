@@ -192,7 +192,10 @@ void GfxTouchPinchZone(Rectangle r);      /* two fingers here = pinch (the wavef
 bool GfxTouchPinch(float *scale, float *center_x, float *dx);   /* this frame's pinch: size change, middle, sideways */
 int  GfxTouchFingers(void);
 bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh);   /* the fingers after the first */
-double GfxTouchHeldStill(void);           /* how long the first finger stayed still before it moved (s) */
+double GfxTouchHeldStill(void);
+float GfxShortSideDp(void);               /* 2.3: the screen's shorter side in dp (a phone < 600) */
+bool  GfxRealMouseSeen(void);             /* 2.3: a real mouse was used (not a finger) */
+bool  GfxBackgroundTick(void);            /* 2.3 Android: in the background -> waits a little, reads events, true */           /* how long the first finger stayed still before it moved (s) */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */
 {
     return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;

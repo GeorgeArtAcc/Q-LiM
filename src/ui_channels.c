@@ -1847,6 +1847,53 @@ void draw_channel_footer(Session *s, int ch,
 }
 
 
+/* 2.3 phone layout, Clips tab: a small sideways fader under each channel (its level and dB at a glance; slide it
+ * with a finger). In MIDI Learn a tap arms the channel's fader for the next control moved, as on the big one. */
+void draw_channel_mini_fader(Session *s, int ch, float x, float y, float w, float h)
+{
+    static int drag_ch = -1;
+    static float drag_x0, drag_v0;
+    Channel *chp = &s->channels[ch];
+    Color col = channel_color(chp->color_id);
+    float gain = atomic_load(&chp->gain);
+    Rectangle r = { x, y, w, h };
+    DrawRectangleRounded(r, R_CELL, g_theme.panel_bg2);
+    char db[16];
+    fader_db_text(db, sizeof db, gain);
+    int dbw = ui_text_w("-00.0", 12);
+    float tx = x + 10, tw = w - 20 - (float)dbw - 8;
+    if (tw < 20) tw = 20;
+    float ty = y + h * 0.5f;
+    DrawRectangleRounded((Rectangle){ tx, ty - 3, tw, 6 }, 1.0f, g_theme.bg);
+    DrawRectangleRounded((Rectangle){ tx, ty - 3, tw * gain, 6 }, 1.0f, col);
+    float ux = tx + tw * FADER_UNITY_POS;
+    DrawRectangle((int)ux, (int)(ty - 6), 1, 12, g_theme.text_dim);
+    DrawRectangleRounded((Rectangle){ tx + tw * gain - 3, ty - (h * 0.5f - 5), 6, h - 10 }, 0.5f, g_theme.text);
+    int dw = ui_text_w(db, 12);
+    ui_text(db, (int)(x + w - 8 - dw), (int)(ty - 7), 12, g_theme.text);
+
+    Vector2 m = GetMousePosition();
+    bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open && !g_drag_active && !g_drag_clip_active;
+    if (g_midi_learn_mode) {
+        if (free_ui && CheckCollisionPointRec(m, r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) session_arm_midi_learn(s, ch);
+        draw_midi_badge(s, ch, x + w * 0.5f, y - 2);
+        return;
+    }
+    if (drag_ch < 0 && free_ui && g_dragging_slider < 0 && CheckCollisionPointRec(m, r) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        drag_ch = ch; drag_x0 = m.x; drag_v0 = gain;
+    }
+    if (drag_ch == ch) {
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) drag_ch = -1;
+        else {
+            float nv = drag_v0 + (m.x - drag_x0) / tw;
+            if (nv < 0.0f) nv = 0.0f;
+            if (nv > 1.0f) nv = 1.0f;
+            if (fabsf(nv - FADER_UNITY_POS) < 0.01f) nv = FADER_UNITY_POS;
+            session_set_channel_gain(s, ch, nv);
+        }
+    }
+}
+
 // ============ MIDI badge ============
 
 void draw_midi_badge(Session *s, int ch, float x, float y)

@@ -17,7 +17,17 @@
 #define MENU_BAR_H       (MENU_BAR_H_BASE / GfxGetZoom())   /* ... so the rest of the window starts here */
 #define TOP_BAR_H_BASE   44          /* 1.3.12: the top bar (DSP, logo, BPM) is never zoomed either ... */
 #define TOP_BAR_H        (TOP_BAR_H_BASE / GfxGetZoom())     /* ... so the zoomed rest makes room for it with this */
-#define BOTTOM_BAR_H     28
+/* 2.3: the phone layout (Android and ARM Linux only): a tab bar at the bottom instead of the shortcut line */
+#if defined(__ANDROID__) || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__)))
+#define QLIM_TOUCH_PLATFORM 1
+#endif
+extern bool g_phone;              /* the phone layout is on now (always false on other systems) */
+extern int  g_phone_tab;          /* PHONE_TAB_* */
+extern int  g_iface_mode;         /* 0 = Auto, 1 = Phone, 2 = Desktop (Edit -> Interface) */
+enum { PHONE_TAB_CLIPS, PHONE_TAB_MIXER, PHONE_TAB_WAVE, PHONE_TAB_LIBRARY, PHONE_TAB_COUNT };
+#define PHONE_TABBAR_H   52
+#define PHONE_MINIFADER_H 30
+#define BOTTOM_BAR_H     (g_phone ? PHONE_TABBAR_H : 28)
 #define SCENE_COL_W      56
 #define MASTER_W         170
 #define LIBRARY_W        320
@@ -228,6 +238,9 @@ void draw_perf_dialog(int screen_w, int screen_h);
 void draw_plugins_dialog(int screen_w, int screen_h);
 bool draw_add_scene_button(float x, float y, float w, float h);
 void draw_channel_footer(Session *s, int ch, float x, float y, float w, float h);
+void draw_channel_mini_fader(Session *s, int ch, float x, float y, float w, float h);   /* 2.3 phone: Clips tab */
+void ui_iface_cycle(void);                                                              /* 2.3: Edit -> Interface */
+void ui_phone_set_tab(int tab);                                                         /* 2.3: the phone tab bar */
 void draw_channel_header(Session *s, int ch,  float x, float y, float w, float h);
 void draw_clip_cell(Session *s, int ch, int scene, float x, float y, float w, float h);
 void draw_fx_picker(Session *s);

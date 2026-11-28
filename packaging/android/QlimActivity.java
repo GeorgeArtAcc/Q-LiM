@@ -1,13 +1,17 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Android: SDL's activity plus what Q-LiM needs from Android itself - the system's file windows (Open, Save,
- * choose a folder), a text question, and the "All files access" permission. The C side (src/android/
+ * choose a folder), a text question, the "All files access" permission and the list of audio devices. The C side (src/android/
  * dialogs_android.c) calls the static methods from its own thread and waits for nativeDialogDone(). */
 package org.libsdl.app;
 
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
@@ -60,6 +64,31 @@ public class QlimActivity extends SDLActivity {
         }});
     }
 
+    /* the audio devices for src/android/pa_android.c: "O|id|type|max channels|rate|product" (outputs) and "I|..." */
+    public static String[] audioDevices() {
+        final QlimActivity a = me();
+        if (a == null) return new String[0];
+        AudioManager am = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return new String[0];
+        java.util.ArrayList<String> list = new java.util.ArrayList<String>();
+        for (int dir = 0; dir < 2; ++dir) {
+            AudioDeviceInfo[] ds = am.getDevices(dir == 0 ? AudioManager.GET_DEVICES_OUTPUTS : AudioManager.GET_DEVICES_INPUTS);
+            if (ds == null) continue;
+            for (AudioDeviceInfo d : ds) {
+                int maxc = 0;
+                int[] cc = d.getChannelCounts();
+                if (cc != null) for (int c : cc) if (c > maxc) maxc = c;
+                int rate = 0;
+                int[] sr = d.getSampleRates();
+                if (sr != null) for (int r : sr) if (r == 48000 || rate == 0) rate = r;
+                CharSequence pn = d.getProductName();
+                String name = pn != null ? pn.toString().replace('|', '/').replace('\n', ' ') : "";
+                list.add((dir == 0 ? "O" : "I") + "|" + d.getId() + "|" + d.getType() + "|" + maxc + "|" + rate + "|" + name);
+            }
+        }
+        return list.toArray(new String[0]);
+    }
+
     public static boolean hasAllFiles() {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
         return true;
@@ -79,6 +108,22 @@ public class QlimActivity extends SDLActivity {
                 catch (Exception e2) { sWaitPermission = false; nativeDialogDone(""); }
             }
         }});
+    }
+
+    /* keeps playing with the screen locked (QlimService) */
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        try {
+            Intent svc = new Intent(this, QlimService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc);
+        } catch (Exception e) { }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { stopService(new Intent(this, QlimService.class)); } catch (Exception e) { }
+        super.onDestroy();
     }
 
     @Override

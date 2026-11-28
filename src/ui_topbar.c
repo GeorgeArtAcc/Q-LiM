@@ -193,7 +193,7 @@ void draw_edit_dropdown(int screen_w, int screen_h)
     const int pad = 4;
 
     /* 2.0: Loudness -> Play; Separation (from File) and Speaker Map here */
-    enum { EM_UNDO, EM_REDO, EM_AUDIO, EM_CARDS, EM_SPKMAP, EM_MIDI, EM_PLUGINS, EM_SEP, EM_APPEAR, EM_PERF, EM_ABOUT, EM_SEPLINE };
+    enum { EM_UNDO, EM_REDO, EM_AUDIO, EM_CARDS, EM_SPKMAP, EM_MIDI, EM_PLUGINS, EM_SEP, EM_APPEAR, EM_PERF, EM_IFACE, EM_ABOUT, EM_SEPLINE };
     const char *items[16], *shortcuts[16];
     int ids[16];
     bool enabled[16];
@@ -210,6 +210,9 @@ void draw_edit_dropdown(int screen_w, int screen_h)
     if (sep_supported()) EM_ADD(EM_SEP, "Separation...", NULL, true);
     EM_ADD(EM_APPEAR, "Appearance...", NULL, true);
     EM_ADD(EM_PERF, "Performance...", NULL, true);
+#ifdef QLIM_TOUCH_PLATFORM
+    EM_ADD(EM_IFACE, g_iface_mode == 0 ? "Interface: Auto" : g_iface_mode == 1 ? "Interface: Phone" : "Interface: Desktop", NULL, true);
+#endif
     EM_ADD(EM_SEPLINE, NULL, NULL, true);
     EM_ADD(EM_ABOUT, "About Q-LiM...", NULL, true);
     #undef EM_ADD
@@ -300,6 +303,7 @@ void draw_edit_dropdown(int screen_w, int screen_h)
     case EM_CARDS:   ui_open_sound_cards(); break;
     case EM_SPKMAP:  if (g_ui_session) ui_open_speaker_map(g_ui_session, g_selected_ch, g_selected_scene); break;
     case EM_PERF:    g_perf_open = true; break;
+    case EM_IFACE:   ui_iface_cycle(); break;
     case EM_PLUGINS: g_plugins_open = true; plugins_start(); break;
     case EM_SEP:     ui_open_sep_settings(); break;
     case EM_UNDO:    g_pending_edit_action = EDIT_MENU_UNDO; break;
@@ -1128,8 +1132,40 @@ void draw_top_bar(int screen_w)
     draw_dsp_widget(screen_w);
 }
 
+/* 2.3 phone layout: the tab bar (Clips, Mixer, Wave, Library) and MIDI Learn */
+static void draw_phone_tabbar(int screen_w, int screen_h)
+{
+    const float h = PHONE_TABBAR_H, y = (float)screen_h - h;
+    DrawRectangle(0, (int)y, screen_w, (int)h, g_theme.panel_bg);
+    DrawRectangle(0, (int)y, screen_w, 1, g_theme.grid_line);
+    static const char *names[] = { "Clips", "Mixer", "Wave", "Library", "MIDI Learn" };
+    const int n = 5;
+    float w = (float)screen_w / (float)n;
+    Vector2 m = GetMousePosition();
+    bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open && !g_file_menu_open && !g_edit_menu_open;
+    for (int i = 0; i < n; ++i) {
+        Rectangle r = { w * (float)i, y, w, h };
+        bool on = i < PHONE_TAB_COUNT ? g_phone_tab == i : g_midi_learn_mode;
+        bool hov = free_ui && CheckCollisionPointRec(m, r);
+        if (on) {
+            Color hl = g_theme.selection; hl.a = 40;
+            DrawRectangleRec(r, hl);
+            DrawRectangle((int)r.x + 6, (int)y + 1, (int)w - 12, 3, g_theme.selection);
+        }
+        int tw = ui_text_w(names[i], 16);
+        ui_text(names[i], (int)(r.x + (w - (float)tw) * 0.5f), (int)(y + (h - 18.0f) * 0.5f), 16,
+                on ? g_theme.text : (hov ? g_theme.text : g_theme.text_dim));
+        if (i > 0) DrawRectangle((int)r.x, (int)y + 12, 1, (int)h - 24, g_theme.grid_line);
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (i < PHONE_TAB_COUNT) ui_phone_set_tab(i);
+            else ui_toggle_midi_learn();
+        }
+    }
+}
+
 void draw_bottom_bar(int screen_w, int screen_h)
 {
+    if (g_phone) { draw_phone_tabbar(screen_w, screen_h); return; }
     DrawRectangle(0, screen_h - BOTTOM_BAR_H,
                   screen_w, BOTTOM_BAR_H, g_theme.panel_bg);
 

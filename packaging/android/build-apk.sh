@@ -100,9 +100,15 @@ sed -i -e 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses
        -e 's|android:name="SDLActivity"|android:name="QlimActivity"\n            android:screenOrientation="sensorLandscape"|' "$M"
 # Q-LiM's activity: SDL's + Android's Open/Save windows and the "All files access" page (see QlimActivity.java)
 cp "$ROOT/packaging/android/QlimActivity.java" "$P/app/src/main/java/org/libsdl/app/"
+cp "$ROOT/packaging/android/QlimService.java" "$P/app/src/main/java/org/libsdl/app/"
+# playing with the screen locked: a media-playback foreground service + a CPU wake lock
+sed -i -e 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />|' \
+       -e 's|</application>|    <service android:name="QlimService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>|' "$M"
 mkdir -p "$P/app/src/main/java/com/yellowlab/rtmidi"
 cp "$ROOT/packaging/android/MidiDeviceOpenedListener.java" "$P/app/src/main/java/com/yellowlab/rtmidi/"
-sed -i 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses-permission android:name="android.permission.VIBRATE" />\n    <uses-feature android:name="android.software.midi" android:required="false" />|' "$M"
+sed -i 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses-permission android:name="android.permission.VIBRATE" />\n    <uses-feature android:name="android.software.midi" android:required="false" />\n    <uses-feature android:name="android.hardware.audio.low_latency" android:required="false" />\n    <uses-feature android:name="android.hardware.audio.pro" android:required="false" />|' "$M"
+# recording (asked for only when a device with inputs is chosen in Edit -> Audio)
+sed -i 's|<!-- <uses-permission android:name="android.permission.RECORD_AUDIO" /> -->|<uses-permission android:name="android.permission.RECORD_AUDIO" />|' "$M"
 mkdir -p "$P/app/src/main/assets"
 cp "$ROOT/assets/DejaVuSans.ttf" "$P/app/src/main/assets/"
 # the icon (if ImageMagick is there; otherwise SDL's)

@@ -273,6 +273,9 @@ Rectangle g_log_rect, g_log_btn;
 #define FOOTER_HIDE_AT  90.0f              /* drag below this -> it hides */
 static float g_footer_h = CHANNEL_FOOTER_H;
 static bool  g_footer_hidden = false;
+bool g_phone = false;                 /* 2.3: the phone layout (Android / ARM Linux): tabs at the bottom */
+int  g_phone_tab = PHONE_TAB_CLIPS;
+int  g_iface_mode = 0;                /* 0 Auto, 1 Phone, 2 Desktop */
 /* Plugins (step 33): an FX strip above the faders of every channel */
 bool      g_fx_open = false;
 static bool      g_fx_toggle_req = false;     /* the FX button was pressed - applied before the frame's layout */
@@ -321,6 +324,9 @@ static void layout_save(void)
     fprintf(f, "footer_h=%d\nfooter_hidden=%d\nxfade_on=%d\nxfade_sec=%.2f\nmaster_w=%d\nfx_open=%d\nmaster_hidden=%d\n",
             (int)g_footer_h, g_footer_hidden ? 1 : 0, g_xf_on ? 1 : 0, g_xf_sec, (int)g_master_w, g_fx_open ? 1 : 0,
             g_master_hidden ? 1 : 0);
+#ifdef QLIM_TOUCH_PLATFORM
+    fprintf(f, "iface=%d\nphone_tab=%d\n", g_iface_mode, g_phone_tab);
+#endif
     fclose(f);
 }
 static void layout_load(void)
@@ -336,11 +342,41 @@ static void layout_load(void)
         else if (sscanf(line, "footer_hidden=%d", &v) == 1) g_footer_hidden = v != 0;
         else if (sscanf(line, "fx_open=%d", &v) == 1) g_fx_open = v != 0;
         else if (sscanf(line, "master_hidden=%d", &v) == 1) g_master_hidden = v != 0;
+        else if (sscanf(line, "iface=%d", &v) == 1 && v >= 0 && v <= 2) g_iface_mode = v;
+        else if (sscanf(line, "phone_tab=%d", &v) == 1 && v >= 0 && v < PHONE_TAB_COUNT) g_phone_tab = v;
         else if (sscanf(line, "xfade_on=%d", &v) == 1) g_xf_on = v != 0;
         else if (sscanf(line, "master_w=%d", &v) == 1 && v >= MASTER_W && v <= MASTER_W_MAX) g_master_w = (float)v;
         else if (sscanf(line, "xfade_sec=%f", &fv) == 1 && fv >= XF_SEC_MIN && fv <= XFADE_MAX_SEC) g_xf_sec = fv;
     }
     fclose(f);
+}
+
+/* 2.3: Edit -> Interface: Auto -> Phone -> Desktop */
+void ui_iface_cycle(void)
+{
+    g_iface_mode = (g_iface_mode + 1) % 3;
+    layout_save();
+    ui_flash_message(g_iface_mode == 0 ? "Interface: Auto (phone layout on small screens)" :
+                     g_iface_mode == 1 ? "Interface: Phone" : "Interface: Desktop");
+}
+
+void ui_phone_set_tab(int tab)
+{
+    if (tab < 0 || tab >= PHONE_TAB_COUNT) return;
+    g_phone_tab = tab;
+    layout_save();
+}
+
+/* 2.3: is the phone layout on? Auto = a small screen (shorter side under 600 dp) and no real mouse */
+static void phone_update(void)
+{
+#ifdef QLIM_TOUCH_PLATFORM
+    bool want = g_iface_mode == 1 || (g_iface_mode == 0 && GfxShortSideDp() < 600.0f && !GfxRealMouseSeen());
+    if (want != g_phone) {
+        g_phone = want;
+        if (g_fb) g_fb->visible = want ? (g_phone_tab == PHONE_TAB_LIBRARY) : false;
+    }
+#endif
 }
 
 void ui_toggle_mixer(void)
@@ -3023,7 +3059,9 @@ static void ui_draw_world(Session *s)
         if (g_dragging_loop_marker != 0) g_dragging_loop_marker = 0;
     }
 
+    phone_update();
     float lib_w = 0;
+    if (g_phone && g_fb) g_fb->visible = g_phone_tab == PHONE_TAB_LIBRARY;   /* 2.3: the Library tab */
     if (g_fb && g_fb->visible) lib_w = LIBRARY_W;
 
     float menu_offset = MENU_BAR_H;
@@ -3031,8 +3069,11 @@ static void ui_draw_world(Session *s)
     float grid_bottom = screen_h - BOTTOM_BAR_H - GAP;
 
     float wave_h = 0;
-    if (g_waveform_h >= WAVEFORM_MIN_H) {
-        wave_h = g_waveform_h;
+    float want_wave = g_waveform_h;
+    if (g_phone)                                    /* 2.3: the Wave tab = the waveform over almost everything */
+        want_wave = g_phone_tab == PHONE_TAB_WAVE ? grid_bottom - grid_top - (CHANNEL_FOOTER_H + CLIP_HEADER_H + 20.0f) - RESIZE_BAR_H - GAP : 0.0f;
+    if (want_wave >= WAVEFORM_MIN_H) {
+        wave_h = want_wave;
         grid_bottom -= wave_h + RESIZE_BAR_H + GAP;
         if (grid_bottom < grid_top + 100) {
             wave_h = 0;
@@ -3099,6 +3140,11 @@ static void ui_draw_world(Session *s)
     if (g_footer_h < FOOTER_MIN) g_footer_h = FOOTER_MIN;
     float fh = g_footer_hidden ? 0.0f : g_footer_h;
     if (!g_footer_hidden && g_fx_open) fh += FX_STRIP_H;         /* the FX strip is above the faders */
+    bool footer_on = !g_footer_hidden;
+    if (g_phone) {                                  /* 2.3: Clips = a small fader under each channel, Mixer = all faders */
+        footer_on = g_phone_tab == PHONE_TAB_MIXER;
+        fh = g_phone_tab == PHONE_TAB_MIXER ? footer_max : (g_phone_tab == PHONE_TAB_CLIPS ? PHONE_MINIFADER_H : 0.0f);
+    }
 
     float clip_area_h = grid_bottom - grid_top - CLIP_HEADER_H - CLIP_TOP_GAP
                         - h_scroll_h - fh;
@@ -3263,7 +3309,7 @@ static void ui_draw_world(Session *s)
 
     float footer_y = L.footer_y;
     /* the buttons on the left (Stop, Loop, MIDI, SCROLL, QUEUE) always have room: with a hidden panel they sit at the very bottom */
-    float side_y = g_footer_hidden ? grid_bottom - CHANNEL_FOOTER_H : footer_y + (g_fx_open ? FX_STRIP_H : 0.0f);   /* the FX strip does not move the buttons */
+    float side_y = !footer_on ? grid_bottom - CHANNEL_FOOTER_H : footer_y + (g_fx_open ? FX_STRIP_H : 0.0f);   /* the FX strip does not move the buttons */
 
     GfxUnzoomBegin();                        /* 1.3.10: the menu bar keeps its size */
     draw_menu_bar(s, GetScreenWidth());
@@ -3594,7 +3640,9 @@ static void ui_draw_world(Session *s)
         if (cx + g_chw[c] < channels_x) continue;
         if (cx > master_x) continue;
 
-        if (!g_footer_hidden)
+        if (g_phone && g_phone_tab == PHONE_TAB_CLIPS)
+            draw_channel_mini_fader(s, c, cx, footer_y + 2, g_chw[c] - GAP, fh - 4);
+        else if (footer_on)
             draw_channel_footer(s, c, cx, footer_y,
                                 g_chw[c] - GAP, fh);
     }
@@ -3603,6 +3651,7 @@ static void ui_draw_world(Session *s)
 
     /* ===== The top edge of the fader panel: it is dragged (up = taller; far down = hidden) ===== */
     {
+        if (!g_phone) {                             /* 2.3: (the phone's tabs decide the panel) */
         float hy = g_footer_hidden ? grid_bottom : footer_y;
         Rectangle band = { channels_x, hy - 2, hdr_right - channels_x - GAP, 5 };
         bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_audio_dlg_open &&
@@ -3640,6 +3689,7 @@ static void ui_draw_world(Session *s)
                 if (g_footer_hidden && g_fd_h0 >= FOOTER_MIN) g_footer_h = g_fd_h0;   /* when it comes back: the old height */
                 layout_save();
             }
+        }
         }
     }
 
