@@ -184,7 +184,13 @@ int find_open(const std::string &full)
 void close_one(size_t i)
 {
     Port *p = g_open[i];
+#ifdef __ANDROID__
+    /* 2.3: RtMidi's Android part never marks a port as open - close it always, or its reading thread would keep
+     * running on a deleted object (a crash when a controller is unplugged) */
+    try { p->in->closePort(); } catch (RtMidiError &) {}
+#else
     try { if (p->in->isPortOpen()) p->in->closePort(); } catch (RtMidiError &) {}
+#endif
     delete p->in;                                   // its thread has ended: the callback does not run any more
     delete p;
     g_open.erase(g_open.begin() + (long)i);

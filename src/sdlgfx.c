@@ -1796,6 +1796,10 @@ static int    t_inj;                  /* 1 = let the left button go off-screen, 
                                          4 = put the pointer back */
 static bool   t_want_rmb;
 static float  t_ix, t_iy;
+static bool   t_defer;                /* a finger landed in the waveform: its left press waits a moment - a second
+                                         finger (pinch) must not start a selection or move a marker first */
+static double t_defer_t;
+static bool   t_tap_release;
 #define T_MAXZ 64
 static SDL_FRect t_zone[T_MAXZ], t_zone_next[T_MAXZ];
 static int    t_nzone, t_nzone_next;
@@ -1834,6 +1838,16 @@ static bool touch_inject(void)
         g_mouse = (Vector2){ t_ix, t_iy };
         t_inj = 0;
         return false;
+    case 5:                                   /* the waited left press */
+        g_mouse = (Vector2){ t_ix, t_iy };
+        g_btn_down[0] = true; g_btn_pressed[0] = true; g_btn_clicks[0] = 1;
+        t_inj = t_tap_release ? 6 : 0;
+        return true;
+    case 6:
+        g_btn_down[0] = false; g_btn_released[0] = true;
+        t_tap_release = false;
+        t_inj = 0;
+        return true;
     }
     return false;
 }
@@ -1846,6 +1860,11 @@ static void touch_two_start(double now)
     t_two_t0 = now; t_two_moved = false; t_two_dy = 0.0f;
     t_pinch_d0 = hypotf(a->x - b->x, a->y - b->y);
     t_pinch_cx0 = (a->x + b->x) * 0.5f;
+    if (t_defer) {                            /* the left press never happened: nothing to undo */
+        t_defer = false;
+        t_swallow = true;
+        return;
+    }
     if (!t_swallow) {                         /* the first finger's left press must not click */
         t_swallow = true;
         t_ix = t_x; t_iy = t_y;
@@ -1906,6 +1925,10 @@ static void touch_event(const SDL_Event *e)
 /* every frame: the pinch of this frame */
 static void touch_frame(void)
 {
+    if (t_defer && t_inj == 0 && (t_tmove != 0.0 || t_now() - t_defer_t > 0.15)) {   /* one finger after all */
+        t_defer = false;
+        t_inj = 5;
+    }
     t_pinch_scale = 1.0f; t_pinch_dx = 0.0f; t_pinch_on = false;
     if (t_two == 2 && t_nf >= 2) {
         TFinger *a = &t_f[0], *b = &t_f[1];
@@ -1924,7 +1947,7 @@ static void touch_frame(void)
 /* the first finger let go after holding still 0.5 s -> a right click instead of the left release */
 static bool touch_hold_release(void)
 {
-    if (t_two || t_swallow || t_inj != 0 || t_tmove != 0.0) return false;
+    if (t_two || t_swallow || t_defer || t_inj != 0 || t_tmove != 0.0) return false;
     if (t_in_zone(t_x0, t_y0)) return false;                 /* a fader held still: just let go */
     if (t_now() - t_t0 < 0.5) return false;
     t_ix = t_x; t_iy = t_y;
@@ -2043,6 +2066,26 @@ static void poll_events(void)
         if (t_swallow && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) &&
             (e.type == SDL_MOUSEMOTION ? e.motion.which : e.button.which) == SDL_TOUCH_MOUSEID)
             continue;
+        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT &&
+            t_inj == 0 && !t_defer) {
+            int ww = 1, wh = 1;
+            SDL_GetWindowSize(g_win, &ww, &wh);
+            float k = (float)g_drawable_w / (float)(ww > 0 ? ww : 1);
+            float mx = (float)e.button.x * k, my = (float)e.button.y * k;
+            if (t_in(&t_pz, mx, my)) {             /* in the waveform: wait for a possible second finger */
+                t_defer = true; t_defer_t = t_now(); t_tap_release = false;
+                t_ix = mx; t_iy = my;
+                g_mouse = (Vector2){ mx, my };
+                continue;
+            }
+        }
+        if (t_defer && e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) continue;
+        if (t_defer && e.type == SDL_MOUSEBUTTONUP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT) {
+            t_defer = false;                       /* a quick tap in the waveform: press + release now */
+            t_tap_release = true;
+            t_inj = 5;
+            continue;
+        }
         if (e.type == SDL_MOUSEBUTTONUP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT &&
             touch_hold_release()) {                  /* held still and let go: a right click instead */
             t_swallow = true;

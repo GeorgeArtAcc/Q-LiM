@@ -24,16 +24,52 @@ if ! grep -q "qlim_android_env" rtmidi/RtMidi.cpp; then
     git -C rtmidi apply "$ROOT/packaging/android/rtmidi-6.0.0-android.patch"
 fi
 
-# ---- libsndfile (WAV, AIFF, CAF ... - no FLAC/OGG/MP3 in this first step) ----
-if [ ! -f sndfile/lib/libsndfile.a ]; then
-    cmake -S libsndfile -B sndfile-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release \
-        -DBUILD_SHARED_LIBS=OFF -DENABLE_EXTERNAL_LIBS=OFF -DENABLE_MPEG=OFF -DBUILD_PROGRAMS=OFF \
-        -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_CPACK=OFF -DINSTALL_MANPAGES=OFF -DBUILD_REGTEST=OFF \
-        -DCMAKE_INSTALL_PREFIX="$W/sndfile" -DCMAKE_INSTALL_LIBDIR=lib
-    cmake --build sndfile-build -j4
-    cmake --install sndfile-build
+# ---- libsndfile with all its formats: WAV, AIFF, FLAC, Ogg Vorbis, Opus, MP3 (the same libraries and versions as
+#      the Linux packages - packaging/fetch-sources.sh, with packaging/patches) ----
+clone https://github.com/xiph/ogg.git      ogg     v1.3.5
+clone https://github.com/xiph/vorbis.git   vorbis  v1.3.7
+clone https://github.com/xiph/flac.git     flac    1.4.3
+clone https://github.com/xiph/opus.git     opus    v1.5.2
+[ -d mpg123 ] || git clone -q --depth 1 https://github.com/madebr/mpg123.git mpg123
+[ -d lame ]   || git clone -q --depth 1 https://github.com/lameproject/lame.git lame
+for pf in "$ROOT"/packaging/patches/*.patch; do
+    [ -f "$pf" ] || continue
+    lib=$(basename "$pf" | cut -d- -f1)
+    if [ -d "$lib" ] && patch -d "$lib" -p1 -N --dry-run -s < "$pf" >/dev/null 2>&1; then patch -d "$lib" -p1 -N -s < "$pf"; fi
+done
+D=$W/sndfile                                   # everything is installed here (static libraries)
+export PKG_CONFIG_LIBDIR="$D/lib/pkgconfig" PKG_CONFIG_PATH="$D/lib/pkgconfig"
+TC="-DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API"
+CM="cmake $TC -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$D -DCMAKE_PREFIX_PATH=$D -DCMAKE_FIND_ROOT_PATH=$D \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF"
+cmk() {   # cmk <name> <srcdir> <args...>
+    n=$1; src=$2; shift 2
+    [ -f "$W/$n.done" ] && return 0
+    echo ">>> $n"
+    rm -rf "$W/build-$n"
+    $CM -S "$src" -B "$W/build-$n" "$@" && cmake --build "$W/build-$n" -j4 && cmake --install "$W/build-$n"
+    touch "$W/$n.done"
+}
+cmk ogg    ogg    -DINSTALL_DOCS=OFF -DBUILD_TESTING=OFF
+cmk vorbis vorbis
+cmk flac   flac   -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF \
+                  -DWITH_OGG=ON -DBUILD_CXXLIBS=OFF -DWITH_STACK_PROTECTOR=OFF
+cmk opus   opus   -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
+cmk mpg123 mpg123/ports/cmake -DBUILD_PROGRAMS=OFF -DBUILD_LIBOUT123=OFF
+if [ ! -f "$W/lame.done" ]; then
+    echo ">>> lame"
+    TCB="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    rm -rf "$W/build-lame" && cp -r lame "$W/build-lame"
+    (cd "$W/build-lame" && ./configure --host=aarch64-linux-gnu --prefix="$D" --disable-shared --enable-static \
+        --disable-frontend --disable-decoder --disable-gtktest \
+        CC="$TCB/aarch64-linux-android$API-clang" AR="$TCB/llvm-ar" RANLIB="$TCB/llvm-ranlib" CFLAGS="-O2 -fPIC" \
+        && make -j4 && make install)
+    touch "$W/lame.done"
 fi
+cmk sndfile libsndfile -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_CPACK=OFF \
+    -DENABLE_EXTERNAL_LIBS=ON -DENABLE_MPEG=ON -DINSTALL_MANPAGES=OFF -DBUILD_REGTEST=OFF
+grep -E "EXTERNAL|MPEG" "$W/build-sndfile/CMakeCache.txt" | grep -E "^(ENABLE|HAVE)" || true
+ls "$D/lib"
 
 # ---- the Android project: SDL's own template + Q-LiM ----
 P=$W/project

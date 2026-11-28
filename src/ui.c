@@ -3710,7 +3710,12 @@ static void ui_draw_world(Session *s)
         float rb_y = wave_y - RESIZE_BAR_H - 2;
         Rectangle rb_rect = { wave_x, rb_y, wave_w, RESIZE_BAR_H };
 
-        bool rb_hovered = CheckCollisionPointRec(mouse, rb_rect)
+#ifdef __ANDROID__
+        Rectangle rb_hit = { rb_rect.x, rb_rect.y - 12, rb_rect.width, rb_rect.height + 14 };   /* 2.3: a finger is wide */
+#else
+        Rectangle rb_hit = rb_rect;
+#endif
+        bool rb_hovered = CheckCollisionPointRec(mouse, rb_hit)
                           && !g_ti_active && !g_ctx_open && !g_file_menu_open
                           && !g_audio_dlg_open;
         Color rb_col = rb_hovered ? g_theme.text_dim : g_theme.panel_bg;

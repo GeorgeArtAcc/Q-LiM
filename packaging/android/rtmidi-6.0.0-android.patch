@@ -1,8 +1,8 @@
 Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
-RtMidi 6.0.0 (MIT licence) for Android: JNI from SDL, no Handler, local references freed, a failed open is checked.
+RtMidi 6.0.0 (MIT licence) for Android: JNI from SDL, no Handler, local references freed, a failed open is checked, an unplugged device does not end the program.
 
 diff --git a/RtMidi.cpp b/RtMidi.cpp
-index 0c3dcbe..dcefc03 100644
+index 0c3dcbe..fe8c24e 100644
 --- a/RtMidi.cpp
 +++ b/RtMidi.cpp
 @@ -4857,34 +4857,11 @@ static std::vector<jobject> androidMidiDevices;
@@ -70,7 +70,14 @@ index 0c3dcbe..dcefc03 100644
    if (isOutput) {
      auto midiOut = reinterpret_cast<MidiOutAndroid*>(targetPtr);
      AMidiDevice_fromJava(env, midi_device, &midiOut->sendDevice);
-@@ -4961,6 +4942,7 @@ Java_com_yellowlab_rtmidi_MidiDeviceOpenedListener_midiDeviceOpened(JNIEnv *env,
+@@ -4955,12 +4936,14 @@ Java_com_yellowlab_rtmidi_MidiDeviceOpenedListener_midiDeviceOpened(JNIEnv *env,
+     auto midiIn = reinterpret_cast<MidiInAndroid*>(targetPtr);
+     AMidiDevice_fromJava(env, midi_device, &midiIn->receiveDevice);
+     AMidiOutputPort_open(midiIn->receiveDevice, 0, &midiIn->midiOutputPort);
++    midiIn->reading = true;   // Q-LiM: before the thread starts, so closePort() always sees it
+     pthread_create(&midiIn->readThread, NULL, MidiInAndroid::pollMidi, midiIn);
+   }
+ }
  
  static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
      auto env = androidGetThreadEnv();
@@ -78,7 +85,7 @@ index 0c3dcbe..dcefc03 100644
      auto context = androidGetContext(env);
      auto midiMgr = androidGetMidiManager(env, context);
  
-@@ -4968,13 +4950,14 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
+@@ -4968,13 +4951,14 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
      auto midiMgrClass = env->GetObjectClass(midiMgr);
      auto openDevicesMethod = env->GetMethodID(midiMgrClass, "openDevice", "(Landroid/media/midi/MidiDeviceInfo;Landroid/media/midi/MidiManager$OnDeviceOpenedListener;Landroid/os/Handler;)V");
  
@@ -96,7 +103,7 @@ index 0c3dcbe..dcefc03 100644
        return;
      }
  
-@@ -4983,7 +4966,8 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
+@@ -4983,7 +4967,8 @@ static void androidOpenDevice(jobject deviceInfo, void* target, bool isOutput) {
      auto listener = env->NewObject(listenerClass, listenerCtor, targetPtr, isOutput);
  
      env->CallVoidMethod(midiMgr, openDevicesMethod, deviceInfo, listener, handler);
@@ -106,7 +113,7 @@ index 0c3dcbe..dcefc03 100644
  }
  
  static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
-@@ -4992,6 +4976,7 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
+@@ -4992,6 +4977,7 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
      return "";
    }
  
@@ -114,7 +121,7 @@ index 0c3dcbe..dcefc03 100644
    // String deviceName = devInfo.getProperties().getString(MidiDeviceInfo.PROPERTY_NAME);
    auto deviceInfoClass = env->FindClass("android/media/midi/MidiDeviceInfo");
    auto getPropsMethod = env->GetMethodID(deviceInfoClass, "getProperties", "()Landroid/os/Bundle;");
-@@ -5001,10 +4986,12 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
+@@ -5001,10 +4987,12 @@ static std::string androidPortName(JNIEnv *env, unsigned int portNumber) {
    auto getStringMethod = env->GetMethodID(bundleClass, "getString", "(Ljava/lang/String;)Ljava/lang/String;");
    auto jPortName = (jstring) env->CallObjectMethod(bundle, getStringMethod, env->NewStringUTF("name"));
  
@@ -131,7 +138,7 @@ index 0c3dcbe..dcefc03 100644
    return name;
  }
  
-@@ -5020,10 +5007,12 @@ void MidiInAndroid :: initialize( const std::string& clientName ) {
+@@ -5020,10 +5008,12 @@ void MidiInAndroid :: initialize( const std::string& clientName ) {
  
  void MidiInAndroid :: connect() {
    auto env = androidGetThreadEnv();
@@ -144,7 +151,32 @@ index 0c3dcbe..dcefc03 100644
  }
  
  MidiInAndroid :: ~MidiInAndroid() {
-@@ -5198,10 +5187,12 @@ void MidiOutAndroid :: initialize( const std::string& clientName ) {
+@@ -5074,6 +5064,13 @@ std::string MidiInAndroid :: getPortName(unsigned int portNumber) {
+ void MidiInAndroid :: closePort() {
+   // Don't try to close a port before it was open
+   if (!reading) {
++    // Q-LiM: the reading thread stopped by itself (device unplugged): finish it and let the device go
++    if (receiveDevice != NULL) {
++      pthread_join(readThread, NULL);
++      AMidiDevice_release(receiveDevice);
++      receiveDevice = NULL;
++      midiOutputPort = NULL;
++    }
+     return;
+   }
+ 
+@@ -5115,8 +5112,8 @@ void* MidiInAndroid :: pollMidi(void* context) {
+         &numBytesReceived, &timestamp);
+ 
+     if (numMessagesReceived < 0) {
+-      self->errorString_ = "MidiInAndroid::pollMidi: error receiving MIDI data";
+-      self->error( RtMidiError::SYSTEM_ERROR, self->errorString_ );
++      // Q-LiM: the device was unplugged. error() would THROW here, in this thread, and end the whole program.
++      LOGW("MidiInAndroid::pollMidi: the MIDI device is gone");
+       self->reading = false;
+       break;
+     }
+@@ -5198,10 +5195,12 @@ void MidiOutAndroid :: initialize( const std::string& clientName ) {
  
  void MidiOutAndroid :: connect() {
    auto env = androidGetThreadEnv();

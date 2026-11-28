@@ -9,6 +9,16 @@ LOCAL_SRC_FILES := $(QLIM_SNDFILE)/lib/libsndfile.a
 LOCAL_EXPORT_C_INCLUDES := $(QLIM_SNDFILE)/include
 include $(PREBUILT_STATIC_LIBRARY)
 
+# the codecs behind libsndfile (FLAC, Ogg Vorbis, Opus, MP3 in and out)
+define qlim_codec
+include $$(CLEAR_VARS)
+LOCAL_MODULE := $(1)
+LOCAL_SRC_FILES := $$(QLIM_SNDFILE)/lib/lib$(1).a
+include $$(PREBUILT_STATIC_LIBRARY)
+endef
+QLIM_CODECS := FLAC vorbisenc vorbis opus ogg mpg123 mp3lame
+$(foreach c,$(QLIM_CODECS),$(eval $(call qlim_codec,$(c))))
+
 include $(CLEAR_VARS)
 LOCAL_MODULE := main
 Q := $(QLIM_ROOT)
@@ -32,6 +42,6 @@ LOCAL_CFLAGS := -O2 -DHAVE_RUBBERBAND -D__AMIDI__ -Wall -Wno-unused-parameter -W
 LOCAL_CONLYFLAGS := -std=c11
 LOCAL_CPPFLAGS := -std=c++2b -fexceptions -frtti
 LOCAL_SHARED_LIBRARIES := SDL2 SDL2_ttf
-LOCAL_STATIC_LIBRARIES := sndfile
+LOCAL_STATIC_LIBRARIES := sndfile $(QLIM_CODECS)
 LOCAL_LDLIBS := -llog -landroid -lamidi -lOpenSLES -ldl -lm
 include $(BUILD_SHARED_LIBRARY)
