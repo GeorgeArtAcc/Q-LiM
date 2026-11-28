@@ -127,3 +127,27 @@ jobs:
           path: |
             build-deb/*.deb
             logs/
+
+  android:
+    name: Android (64-bit ARM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the .apk
+        run: |
+          mkdir -p logs
+          sudo apt-get install -y imagemagick > /dev/null 2>&1 || true
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" bash packaging/android/build-apk.sh 2>&1 | tee logs/build.txt
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: qlim-android-arm64
+          path: |
+            build-android/*.apk
+            logs/
+          if-no-files-found: warn
