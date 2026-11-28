@@ -6,4 +6,4 @@ f a.wav; f a.flac; f -c:a libvorbis a.ogg 2>/dev/null || f a.ogg; f -c:a libopus
 f -c:a aac a.m4a; cp a.m4a m4a_named.mp3; f -c:a aac -f adts a.aac
 f -c:a libmp3lame -id3v2_version 0 -write_xing 0 a.mp3; f -c:a libmp3lame -id3v2_version 3 -metadata title=x id3.mp3
 cp a.mp3 mp3_named.m4a; cp a.wav wav_named.mp3; cp a.flac flac_named.wav
-head -c 20000 /dev/urandom | tr '\377' '\0' > junk.mp3
+head -c 20000 /dev/urandom | LC_ALL=C tr '\377' '\0' > junk.mp3
