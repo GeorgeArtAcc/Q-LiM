@@ -5,6 +5,13 @@
 #ifdef __APPLE__
 #include <libproc.h>
 #endif
+#ifdef __ANDROID__
+#include <SDL_main.h>      /* on Android the program is a library: main() becomes SDL_main(), called by SDL's Java part */
+#include <SDL_system.h>
+#include <SDL_rwops.h>
+#include <SDL_hints.h>
+#include <dirent.h>
+#endif
 #include <math.h>
 #include <limits.h>
 #include "version.h"
@@ -715,12 +722,62 @@ static void health_watch(Session *s)
     last_st = st;
 }
 
+#ifdef __ANDROID__
+/* 2.3 Android: the app's own folder as "home" (/storage/emulated/0/Android/data/<app>/files - seen from a PC over
+ * USB), a folder for temporary files, and the font copied out of the .apk (fonts are read from real files) */
+static void android_prepare(void)
+{
+    const char *ext = SDL_AndroidGetExternalStoragePath();
+    const char *in  = SDL_AndroidGetInternalStoragePath();
+    const char *home = ext && ext[0] ? ext : in;
+    char p[1024];
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* Q-LiM's screen is wide */
+    if (home && home[0]) {
+        mkdir(home, 0755);
+        setenv("HOME", home, 1);
+        if (chdir(home) != 0) { /* stays where it is */ }
+        snprintf(p, sizeof p, "%s/Music", home);   mkdir(p, 0755);
+        snprintf(p, sizeof p, "%s/.config", home); mkdir(p, 0755);
+        snprintf(p, sizeof p, "%s/.config/qlim", home); mkdir(p, 0755);
+    }
+    const char *base = in && in[0] ? in : home;
+    if (!base) return;
+    snprintf(p, sizeof p, "%s/tmp", base); mkdir(p, 0700); setenv("TMPDIR", p, 1);
+    snprintf(p, sizeof p, "%s/DejaVuSans.ttf", base);
+    struct stat st;
+    if (stat(p, &st) != 0 || st.st_size < 1000) {
+        SDL_RWops *r = SDL_RWFromFile("DejaVuSans.ttf", "rb");          /* from the .apk's assets */
+        FILE *f = r ? fopen(p, "wb") : NULL;
+        if (r && f) {
+            char buf[16384]; size_t k;
+            while ((k = SDL_RWread(r, buf, 1, sizeof buf)) > 0) fwrite(buf, 1, k, f);
+        }
+        if (f) fclose(f);
+        if (r) SDL_RWclose(r);
+    }
+    setenv("QLIM_FONT", p, 1);
+}
+
+/* the phone's own Music folder, if Q-LiM may read it (Settings -> Apps -> Q-LiM -> "All files access") */
+static bool android_shared_music(char *out, size_t n)
+{
+    DIR *d = opendir("/storage/emulated/0/Music");
+    if (!d) return false;
+    closedir(d);
+    snprintf(out, n, "/storage/emulated/0/Music");
+    return true;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) {
         printf("Q-LiM %s\n", QLIM_VERSION);
         return 0;
     }
+#ifdef __ANDROID__
+    android_prepare();
+#endif
     /* a separate process for checking one plugin (started by the program itself) - before anything else */
 #ifdef _WIN32
     qw_init(&argc, &argv);                          /* UTF-8 arguments, HOME, the folder of qlim.exe */
@@ -807,6 +864,12 @@ int main(int argc, char **argv)
             snprintf(music_dir, sizeof music_dir, "%s", saved);
         else if (stat(music_dir, &st_) != 0) snprintf(music_dir, sizeof music_dir, "%s", home ? home : ".");
     }
+#ifdef __ANDROID__
+    {   /* 2.3 Android: the phone's Music folder when allowed (otherwise the app's own Music folder) */
+        char saved[512];
+        if (!settings_load_library_dir(saved, sizeof saved)) android_shared_music(music_dir, sizeof music_dir);
+    }
+#endif
 
     FileBrowser fb;
     fb_init(&fb, music_dir);
