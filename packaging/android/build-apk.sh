@@ -118,6 +118,15 @@ if command -v convert >/dev/null; then
     done
 fi
 
+# Maven Central sometimes refuses GitHub's machines ("429 Too Many Requests"): Google first, then Google's copy of
+# Maven Central, then Maven Central itself
+python3 - "$P/build.gradle" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("        mavenCentral()\n        google()",
+              "        google()\n        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }\n        mavenCentral()")
+open(p, 'w').write(s)
+PY
 cd "$P"
 chmod +x gradlew
 ./gradlew --no-daemon assembleDebug
