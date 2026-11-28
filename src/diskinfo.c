@@ -3,6 +3,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "diskinfo.h"
 
+#ifdef __APPLE__                 /* 2.3 macOS: no /sys and /proc - the same "unknown" answers as on Windows */
+#include "win/diskinfo_win.c"
+#else
 #include <dirent.h>
 #include <libgen.h>
 #include <limits.h>
@@ -234,3 +237,4 @@ DiskClass diskinfo_classify_path(const char *path, unsigned long long *dev_key)
     if (g_cache_n < CACHE_N) { g_cache[g_cache_n].key = key; g_cache[g_cache_n].c = c; ++g_cache_n; }
     return c;
 }
+#endif /* !__APPLE__ */

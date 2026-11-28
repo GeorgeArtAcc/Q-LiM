@@ -1,0 +1,23 @@
+#!/bin/bash
+# Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
+# macOS only, for the unit tests: tests/Makefile.linux calls "gcc" and "g++". Put this folder first in PATH
+# with two links named gcc and g++ to this script: it calls clang with the same Mac settings as Makefile.mac
+# and swaps the Linux-only modules for the Mac stand-ins (like Makefile.mac does).
+case "$(basename "$0")" in g++) cc=clang++ ;; *) cc=clang ;; esac
+args=() link=1
+for a in "$@"; do
+    case "$a" in
+        -c) link=0 ;;
+        */src/plugwin.c)  a="${a%plugwin.c}mac/plugwin_mac.c" ;;
+        */src/host_lv2.c) a="${a%host_lv2.c}win/stubs_win.c" ;;
+        plugwin.o)        a=plugwin_mac.o ;;
+        host_lv2.o)       a=stubs_win.o ;;
+        -lstdc++)         a=-lc++ ;;
+        -std=c++17)       a=-std=c++2b ;;
+    esac
+    args+=("$a")
+done
+if [ $link = 1 ]; then
+    exec $cc -D_DARWIN_C_SOURCE "${args[@]}" -framework Accelerate -framework CoreFoundation
+fi
+exec $cc -D_DARWIN_C_SOURCE "${args[@]}"
