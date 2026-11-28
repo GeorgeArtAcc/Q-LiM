@@ -57,7 +57,9 @@ sed -i 's/<string name="app_name">[^<]*</<string name="app_name">Q-LiM</' "$P/ap
 M=$P/app/src/main/AndroidManifest.xml
 # landscape; "All files access" can be switched on in Android's settings -> Q-LiM may then read the phone's Music
 sed -i -e 's|<uses-permission android:name="android.permission.VIBRATE" />|<uses-permission android:name="android.permission.VIBRATE" />\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />|' \
-       -e 's|android:name="SDLActivity"|android:name="SDLActivity"\n            android:screenOrientation="sensorLandscape"|' "$M"
+       -e 's|android:name="SDLActivity"|android:name="QlimActivity"\n            android:screenOrientation="sensorLandscape"|' "$M"
+# Q-LiM's activity: SDL's + Android's Open/Save windows and the "All files access" page (see QlimActivity.java)
+cp "$ROOT/packaging/android/QlimActivity.java" "$P/app/src/main/java/org/libsdl/app/"
 mkdir -p "$P/app/src/main/assets"
 cp "$ROOT/assets/DejaVuSans.ttf" "$P/app/src/main/assets/"
 # the icon (if ImageMagick is there; otherwise SDL's)

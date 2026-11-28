@@ -1685,6 +1685,9 @@ static int map_scancode(SDL_Scancode sc)
     case SDL_SCANCODE_0: return KEY_ZERO;
     case SDL_SCANCODE_KP_0: return KEY_KP_0;
     case SDL_SCANCODE_SPACE: return KEY_SPACE;
+#ifdef __ANDROID__
+    case SDL_SCANCODE_AC_BACK: return KEY_ESCAPE;     /* 2.3 Android: the Back gesture closes like Esc */
+#endif
     case SDL_SCANCODE_COMMA: return KEY_COMMA;
     case SDL_SCANCODE_MINUS: return KEY_MINUS;
     case SDL_SCANCODE_PERIOD: return KEY_PERIOD;
@@ -1762,6 +1765,111 @@ static void char_push(const char *utf8)
 static SDL_Event g_held;          /* mouse: an event left for the next frame (see poll_events) */
 static bool      g_have_held;
 
+#ifdef __ANDROID__
+/* 2.3 Android: gestures on top of SDL's "one finger = left mouse button" (a phone/tablet has no right button
+ * and no wheel):
+ *  - hold one finger still for 0.5 s -> right click (menus);
+ *  - two fingers moved up/down -> the mouse wheel (scrolling); two fingers tapped -> right click.
+ * Before such a gesture the left button already pressed by the first finger is let go OFF the screen, so it
+ * does not become a click. Changes are fed one per frame, like real mouse events (see poll_events). */
+static int    t_n;                    /* fingers down */
+static SDL_FingerID t_id0;            /* the first finger */
+static float  t_x0, t_y0, t_x, t_y;   /* the first finger: where it started / where it is (physical pixels) */
+static double t_t0, t_two_t0;
+static bool   t_swallow;              /* SDL's own touch-mouse events are ignored until all fingers are up */
+static bool   t_two, t_two_moved;
+static float  t_two_dy;
+static int    t_inj;                  /* 1 = let the left button go off-screen, 2 = right press, 3 = right release,
+                                         4 = put the pointer back */
+static bool   t_want_rmb;
+static float  t_ix, t_iy;
+
+static double t_now(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+
+/* one queued change per frame; true = a mouse button changed in this frame */
+static bool touch_inject(void)
+{
+    switch (t_inj) {
+    case 1:
+        g_mouse = (Vector2){ -100000.0f, -100000.0f };
+        if (g_btn_down[0]) { g_btn_down[0] = false; g_btn_released[0] = true; }
+        t_inj = t_want_rmb ? 2 : 4;
+        t_want_rmb = false;
+        return true;
+    case 2:
+        g_mouse = (Vector2){ t_ix, t_iy };
+        g_btn_down[1] = true; g_btn_pressed[1] = true; g_btn_clicks[1] = 1;
+        t_inj = 3;
+        return true;
+    case 3:
+        g_btn_down[1] = false; g_btn_released[1] = true;
+        t_inj = 0;
+        return true;
+    case 4:
+        g_mouse = (Vector2){ t_ix, t_iy };
+        t_inj = 0;
+        return false;
+    }
+    return false;
+}
+
+static void touch_event(const SDL_Event *e)
+{
+    float px = e->tfinger.x * (float)g_drawable_w, py = e->tfinger.y * (float)g_drawable_h;
+    double now = t_now();
+    g_last_input = now;
+    if (e->type == SDL_FINGERDOWN) {
+        t_n++;
+        if (t_n == 1) {
+            t_id0 = e->tfinger.fingerId;
+            t_x0 = t_x = px; t_y0 = t_y = py;
+            t_t0 = now;
+            t_two = false; t_two_moved = false; t_two_dy = 0.0f;
+            if (t_inj == 0) t_swallow = false;
+        } else if (t_n == 2 && !t_two) {
+            t_two = true; t_two_t0 = now; t_two_moved = false; t_two_dy = 0.0f;
+            if (!t_swallow) {                       /* the first finger's left press must not click */
+                t_swallow = true;
+                t_ix = t_x; t_iy = t_y;
+                if (t_inj == 0) { t_want_rmb = false; t_inj = 1; }
+            }
+        }
+    } else if (e->type == SDL_FINGERMOTION) {
+        if (e->tfinger.fingerId == t_id0) { t_x = px; t_y = py; }
+        if (t_n >= 2 && t_two) {
+            float dy = e->tfinger.dy * (float)g_drawable_h / (float)t_n;   /* both fingers report: average */
+            t_two_dy += dy;
+            if (fabsf(t_two_dy) > (float)g_drawable_h * 0.02f) t_two_moved = true;
+            if (t_two_moved) g_wheel += dy / ((float)g_drawable_h * 0.035f);
+        }
+    } else if (e->type == SDL_FINGERUP) {
+        if (t_n > 0) t_n--;
+        if (t_n == 0) {
+            if (t_two && !t_two_moved && now - t_two_t0 < 0.45 && t_inj == 0) {   /* a two-finger tap */
+                t_ix = t_x0; t_iy = t_y0;
+                t_inj = 2;
+            }
+            t_two = false;
+            if (t_inj == 0) t_swallow = false;
+        }
+    }
+}
+
+/* the 0.5 s hold, checked every frame */
+static void touch_hold_check(void)
+{
+    if (t_n != 1 || t_two || t_swallow || t_inj != 0) return;
+    float lim = (float)g_drawable_w * 0.012f;
+    if (fabsf(t_x - t_x0) > lim || fabsf(t_y - t_y0) > lim) { t_t0 = 1e18; return; }   /* it moved: no hold */
+    if (t_now() - t_t0 >= 0.5) {
+        t_swallow = true;
+        t_ix = t_x; t_iy = t_y;
+        t_want_rmb = true;
+        t_inj = 1;
+    }
+}
+#endif
+
 static void poll_events(void)
 {
     /* reset the "one-shot" states of the previous frame */
@@ -1781,9 +1889,22 @@ static void poll_events(void)
      * the interface "misses" the release and the next click becomes a drag (moving a clip).
      * After a button event everything mouse-related (button/motion) is left for the next frame. */
     bool btn_now = false;
+#ifdef __ANDROID__
+    touch_hold_check();
+    if (touch_inject()) btn_now = true;
+#endif
     for (;;) {
         if (g_have_held) { e = g_held; g_have_held = false; }
         else if (!SDL_PollEvent(&e)) break;
+#ifdef __ANDROID__
+        if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
+            touch_event(&e);
+            continue;
+        }
+        if (t_swallow && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) &&
+            (e.type == SDL_MOUSEMOTION ? e.motion.which : e.button.which) == SDL_TOUCH_MOUSEID)
+            continue;
+#endif
         bool is_btn = e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP;
         if (btn_now && (is_btn || e.type == SDL_MOUSEMOTION)) {
             g_held = e; g_have_held = true;

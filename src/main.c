@@ -10,7 +10,9 @@
 #include <SDL_system.h>
 #include <SDL_rwops.h>
 #include <SDL_hints.h>
+#include <SDL_messagebox.h>
 #include <dirent.h>
+#include "android/dialogs_android.h"
 #endif
 #include <math.h>
 #include <limits.h>
@@ -732,6 +734,7 @@ static void android_prepare(void)
     const char *home = ext && ext[0] ? ext : in;
     char p[1024];
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");   /* Q-LiM's screen is wide */
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");                  /* Back = Esc, it does not close Q-LiM */
     if (home && home[0]) {
         mkdir(home, 0755);
         setenv("HOME", home, 1);
@@ -756,6 +759,20 @@ static void android_prepare(void)
         if (r) SDL_RWclose(r);
     }
     setenv("QLIM_FONT", p, 1);
+
+    /* "All files access": without it Android shows Q-LiM only the folders, not the music and project files in them.
+     * Asked once (the user can still switch it on later: Settings -> Apps -> Q-LiM). */
+    if (home && !qa_has_all_files()) {
+        snprintf(p, sizeof p, "%s/.config/qlim/asked-all-files", home);
+        if (stat(p, &st) != 0) {
+            FILE *f = fopen(p, "w");
+            if (f) fclose(f);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Q-LiM",
+                "To open your music and projects, Q-LiM needs \"All files access\".\n\n"
+                "Android's settings page opens now: switch it on for Q-LiM, then go back.", NULL);
+            qa_ask_all_files();
+        }
+    }
 }
 
 /* the phone's own Music folder, if Q-LiM may read it (Settings -> Apps -> Q-LiM -> "All files access") */
