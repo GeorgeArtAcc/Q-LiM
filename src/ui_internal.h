@@ -14,7 +14,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 extern bool g_phone, g_phone_more;
-#define MENU_BAR_H_BASE  ((g_phone && !g_phone_more) ? 0 : 28)   /* never zoomed (1.3.10); 2.3 phone: only after "More" */
+#define MENU_BAR_H_BASE  (g_phone ? 0 : 28)   /* never zoomed (1.3.10); 2.3 phone: none (the More page instead) */
 #define MENU_BAR_H       (MENU_BAR_H_BASE / GfxGetZoom())   /* ... so the rest of the window starts here */
 #define TOP_BAR_H_BASE   44          /* 1.3.12: the top bar (DSP, logo, BPM) is never zoomed either ... */
 #define TOP_BAR_H        (TOP_BAR_H_BASE / GfxGetZoom())     /* ... so the zoomed rest makes room for it with this */
@@ -243,6 +243,8 @@ void draw_channel_mini_fader(Session *s, int ch, float x, float y, float w, floa
 void ui_iface_cycle(void);                                                              /* 2.3: Edit -> Interface */
 void ui_phone_set_tab(int tab);
 void draw_phone_tabbar(Session *s, int screen_w, int screen_h);                         /* 2.3: ui_topbar.c */
+void draw_phone_more_page(Session *s, int screen_w, int screen_h);
+Rectangle phone_more_rect(int screen_w, int screen_h);
 extern bool g_touch_on_btn;                                                             /* 2.3: ui_channels.c */                                                         /* 2.3: the phone tab bar */
 void draw_channel_header(Session *s, int ch,  float x, float y, float w, float h);
 void draw_clip_cell(Session *s, int ch, int scene, float x, float y, float w, float h);

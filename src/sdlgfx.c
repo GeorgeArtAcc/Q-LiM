@@ -2496,6 +2496,8 @@ bool GfxBackdropNeeded(void)
     return need;
 }
 
+bool GfxDialogShown(void) { return g_bd_prev_calls > 0 || g_bd_calls > 0; }   /* 2.3: a dialog is on screen */
+
 void GfxDialogBackdrop(int dim_alpha)
 {
     int first = (g_bd_calls++ == 0);

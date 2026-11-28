@@ -195,7 +195,8 @@ bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fr
 double GfxTouchHeldStill(void);
 float GfxShortSideDp(void);               /* 2.3: the screen's shorter side in dp (a phone < 600) */
 bool  GfxRealMouseSeen(void);             /* 2.3: a real mouse was used (not a finger) */
-bool  GfxBackgroundTick(void);            /* 2.3 Android: in the background -> waits a little, reads events, true */           /* how long the first finger stayed still before it moved (s) */
+bool  GfxBackgroundTick(void);
+bool  GfxDialogShown(void);               /* 2.3: a dialog (with its dimmed backdrop) is on screen */            /* 2.3 Android: in the background -> waits a little, reads events, true */           /* how long the first finger stayed still before it moved (s) */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */
 {
     return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;

@@ -2939,6 +2939,8 @@ static void ui_draw_world(Session *s)
 
     if (g_log_open && GfxPointIn(GfxMouseTrue(), g_log_rect))
         GfxMouseShield(true);
+    if (g_phone && g_phone_more && GfxPointIn(GfxMouseTrue(), phone_more_rect(screen_w, screen_h)))
+        GfxMouseShield(true);                /* 2.3: the More page covers the clips */
 
     /* File/Edit drop-down menu: a click on it must not select/play the cell below */
     Rectangle ddz = { g_menu_dd_rect.x / GfxGetZoom(), g_menu_dd_rect.y / GfxGetZoom(),      /* (the menu: normal size) */
@@ -3867,6 +3869,7 @@ static void ui_draw_world(Session *s)
     /* the field that was being dragged has disappeared (e.g. the clip changed) -> let it go.
      * (the button is checked without the "shield" — otherwise a field in the queue was dropped right away) */
     GfxMouseShield(false);
+    if (g_phone && g_phone_more) draw_phone_more_page(s, screen_w, screen_h);   /* 2.3 */
     GfxRoundAll(R_CELL);                     /* step 36g: the drop-down menus and popups - rounded */
     draw_queue_panel(s);
     draw_route_popup(s);

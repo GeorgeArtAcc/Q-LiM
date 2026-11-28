@@ -1148,7 +1148,7 @@ void draw_phone_tabbar(Session *s, int screen_w, int screen_h)
     bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open;
     for (int i = 0; i < n; ++i) {
         Rectangle r = { sw + w * (float)i, y, w, h };
-        bool on = i < PHONE_TAB_COUNT ? g_phone_tab == i : (i == 4 ? g_midi_learn_mode : g_phone_more);
+        bool on = i < PHONE_TAB_COUNT ? (g_phone_tab == i && !g_phone_more) : (i == 4 ? g_midi_learn_mode : g_phone_more);
         bool hov = free_ui && CheckCollisionPointRec(m, r);
         if (on) {
             Color hl = g_theme.selection; hl.a = 40;
@@ -1159,11 +1159,176 @@ void draw_phone_tabbar(Session *s, int screen_w, int screen_h)
         ui_text(names[i], (int)(r.x + (w - (float)tw) * 0.5f), (int)(y + (h - 18.0f) * 0.5f), 16,
                 on || hov ? g_theme.text : g_theme.text_dim);
         DrawRectangle((int)r.x, (int)y + 12, 1, (int)h - 24, g_theme.grid_line);
+        if (i == 5 && (applog_new_errors() > 0 || audio_is_lost()))   /* the Log lives on the More page: a red dot */
+            DrawCircleV((Vector2){ r.x + (w + (float)tw) * 0.5f + 10.0f, y + h * 0.5f - 8.0f }, 5.0f, g_theme.vu_red);
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             if (i < PHONE_TAB_COUNT) { ui_phone_set_tab(i); g_phone_more = false; }
             else if (i == 4) ui_toggle_midi_learn();
             else g_phone_more = !g_phone_more;
         }
+    }
+}
+
+/* 2.3 phone layout: "More" = its own page instead of the desktop menu bar. On the left the groups, on the right
+ * their items as big rows; the dialogs they open come back to this page when closed. "Back" closes the page. */
+enum { PM_FILE, PM_EDIT, PM_AUDIO, PM_PLAY, PM_CHANNEL, PM_LOOK, PM_HELP, PM_COUNT };
+static int g_pm_group = PM_FILE;
+
+static int pm_items(int g, const char **lab, const char **hint, int *act)
+{
+    int n = 0;
+    #define PM(l_, h_, a_) do { lab[n] = (l_); hint[n] = (h_); act[n] = (a_); n++; } while (0)
+    switch (g) {
+    case PM_FILE:
+        PM("New", NULL, 100 + FILE_MENU_NEW);
+        PM("Load...", NULL, 100 + FILE_MENU_LOAD);
+        PM("Save", NULL, 100 + FILE_MENU_SAVE);
+        PM("Save As...", NULL, 100 + FILE_MENU_SAVE_AS);
+        PM("Collect All & Save", "copies every file into the project folder", 100 + FILE_MENU_COLLECT_AND_SAVE);
+        break;
+    case PM_EDIT:
+        PM("Undo", NULL, 1);
+        PM("Redo", NULL, 2);
+        break;
+    case PM_AUDIO:
+        PM("Audio...", "output, buffer, latency", 3);
+        PM("Sound Cards...", NULL, 4);
+        PM("Speaker Map...", NULL, 5);
+        PM("Routing...", NULL, 6);
+        PM("MIDI...", "controllers, MIDI Learn", 7);
+        PM("Plugins...", NULL, 8);
+        break;
+    case PM_PLAY:
+        PM("Launches at a Time...", NULL, 9);
+        PM("Loudness...", NULL, 10);
+        PM("Tempo Automation...", NULL, 11);
+        break;
+    case PM_CHANNEL:
+        PM("Surround...", "the selected channel in 5.1 / 7.1 space", 12);
+        break;
+    case PM_LOOK:
+        PM("Appearance...", NULL, 13);
+        PM("Performance...", NULL, 14);
+        PM(g_iface_mode == 0 ? "Interface: Auto" : g_iface_mode == 1 ? "Interface: Phone" : "Interface: Desktop",
+           "tap to change: Auto / Phone / Desktop", 15);
+        if (sep_supported()) PM("Separation...", NULL, 16);
+        break;
+    case PM_HELP:
+        PM("Log", "messages and errors", 17);
+        PM("Shortcuts", NULL, 18);
+        PM("About Q-LiM...", NULL, 19);
+        break;
+    }
+    #undef PM
+    return n;
+}
+
+static void pm_do(int a)
+{
+    Session *s = g_ui_session;
+    if (a >= 100) { g_pending_file_action = (FileMenuAction)(a - 100); return; }
+    switch (a) {
+    case 1:  g_pending_edit_action = EDIT_MENU_UNDO; break;
+    case 2:  g_pending_edit_action = EDIT_MENU_REDO; break;
+    case 3:  g_pending_edit_action = EDIT_MENU_AUDIO; break;
+    case 4:  ui_open_sound_cards(); break;
+    case 5:  if (s) ui_open_speaker_map(s, g_selected_ch, g_selected_scene); break;
+    case 6:  ui_open_routing(); break;
+    case 7:  g_pending_edit_action = EDIT_MENU_MIDI; break;
+    case 8:  g_plugins_open = true; plugins_start(); break;
+    case 9:  if (s) ui_open_schedule_list(s); break;
+    case 10: g_loud_open = true; break;
+    case 11: if (s) ui_open_tempo_auto(s); break;
+    case 12:
+        if (!s || s->channel_count < 1) break;
+        ui_open_surround(s, g_selected_ch >= 0 && g_selected_ch < s->channel_count ? g_selected_ch : 0);
+        break;
+    case 13: g_pending_edit_action = EDIT_MENU_APPEARANCE; break;
+    case 14: g_perf_open = true; break;
+    case 15: ui_iface_cycle(); break;
+    case 16: ui_open_sep_settings(); break;
+    case 17: g_log_open = true; g_log_just_opened = true; g_log_scroll = 0; break;
+    case 18: ui_open_shortcuts(); break;
+    case 19: g_about_open = true; break;
+    }
+}
+
+Rectangle phone_more_rect(int screen_w, int screen_h)
+{
+    float y0 = MENU_BAR_H + TOP_BAR_H;
+    return (Rectangle){ 0, y0, (float)screen_w, (float)screen_h - PHONE_TABBAR_H - y0 };
+}
+
+void draw_phone_more_page(Session *s, int screen_w, int screen_h)
+{
+    (void)s;
+    Rectangle pg = phone_more_rect(screen_w, screen_h);
+    DrawRectangleRec(pg, g_theme.bg);
+    bool input = !GfxDialogShown() && !g_ctx_open && !g_ti_active && !g_log_open;
+    Vector2 m = GetMousePosition();
+    bool press = input && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+
+    /* header: Back, the title, the group */
+    const float hh = 54.0f;
+    DrawRectangle((int)pg.x, (int)pg.y, (int)pg.width, (int)hh, g_theme.panel_bg);
+    DrawRectangle((int)pg.x, (int)(pg.y + hh - 1), (int)pg.width, 1, g_theme.grid_line);
+    Rectangle back = { pg.x + 10, pg.y + 8, 120, hh - 16 };
+    bool bh = input && CheckCollisionPointRec(m, back);
+    DrawRectangleRounded(back, R_CELL, bh ? g_theme.cell_hover : g_theme.panel_bg2);
+    DrawRectangleRoundedLines(back, R_CELL, 1, g_theme.text_dim);
+    DrawTriangle((Vector2){ back.x + 22, back.y + back.height * 0.5f - 7 }, (Vector2){ back.x + 13, back.y + back.height * 0.5f },
+                 (Vector2){ back.x + 22, back.y + back.height * 0.5f + 7 }, g_theme.text);
+    ui_text("Back", (int)(back.x + 34), (int)(back.y + (back.height - 18) * 0.5f), 18, g_theme.text);
+    if (bh && press) { g_phone_more = false; return; }
+    static const char *groups[PM_COUNT] = { "File", "Edit", "Audio & MIDI", "Play", "Channel", "Look & Feel", "Help" };
+    char title[64];
+    snprintf(title, sizeof title, "More  /  %s", groups[g_pm_group]);
+    ui_text(title, (int)(back.x + back.width + 20), (int)(pg.y + (hh - 22) * 0.5f), 22, g_theme.text);
+
+    /* left: the groups */
+    const float gw = 300.0f, rh = 56.0f;
+    float y = pg.y + hh + 8;
+    for (int g = 0; g < PM_COUNT; ++g) {
+        Rectangle r = { pg.x + 10, y, gw - 20, rh - 6 };
+        bool on = g == g_pm_group;
+        bool hov = input && CheckCollisionPointRec(m, r);
+        Color bg = on ? g_theme.selection : (hov ? g_theme.cell_hover : g_theme.panel_bg2);
+        if (on) bg.a = 60;
+        DrawRectangleRounded(r, R_CELL, bg);
+        if (on) DrawRectangle((int)r.x, (int)r.y + 6, 4, (int)r.height - 12, g_theme.selection);
+        ui_text(groups[g], (int)(r.x + 18), (int)(r.y + (r.height - 18) * 0.5f), 18, on ? g_theme.text : g_theme.text_dim);
+        if (hov && press) g_pm_group = g;
+        y += rh;
+    }
+    DrawRectangle((int)(pg.x + gw), (int)(pg.y + hh), 1, (int)(pg.height - hh), g_theme.grid_line);
+
+    /* right: the items */
+    const char *lab[12], *hint[12];
+    int act[12];
+    int n = pm_items(g_pm_group, lab, hint, act);
+    float x = pg.x + gw + 16, w = pg.width - gw - 32;
+    if (w > 760) w = 760;
+    y = pg.y + hh + 8;
+    for (int i = 0; i < n; ++i) {
+        Rectangle r = { x, y, w, rh + 4 };
+        bool hov = input && CheckCollisionPointRec(m, r);
+        DrawRectangleRounded(r, R_CELL, hov ? g_theme.cell_hover : g_theme.panel_bg2);
+        int ty = hint[i] ? (int)(r.y + 9) : (int)(r.y + (r.height - 18) * 0.5f);
+        ui_text(lab[i], (int)(r.x + 18), ty, 18, g_theme.text);
+        if (hint[i]) ui_text(hint[i], (int)(r.x + 18), (int)(r.y + 33), 13, g_theme.text_dim);
+        float cx = r.x + r.width - 24, cy = r.y + r.height * 0.5f;
+        DrawLineEx((Vector2){ cx - 5, cy - 7 }, (Vector2){ cx + 2, cy }, 2.0f, g_theme.text_dim);
+        DrawLineEx((Vector2){ cx + 2, cy }, (Vector2){ cx - 5, cy + 7 }, 2.0f, g_theme.text_dim);
+        if (hov && press) pm_do(act[i]);
+        y += rh + 10;
+    }
+    if (g_pm_group == PM_CHANNEL) {
+        char t[96];
+        Session *ss = g_ui_session;
+        int ch = g_selected_ch;
+        if (ss && ch >= 0 && ch < ss->channel_count) snprintf(t, sizeof t, "Selected channel: %s", ss->channels[ch].name);
+        else snprintf(t, sizeof t, "No channel selected - Ch 1 is used (tap a clip first to choose)");
+        ui_text(t, (int)x, (int)(y + 6), 14, g_theme.text_dim);
     }
 }
 
