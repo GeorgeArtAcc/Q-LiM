@@ -27,7 +27,7 @@ extern bool g_phone, g_phone_more;
 /* g_phone: the phone layout is on now (always false on other systems); g_phone_more: its menu bar is shown */
 extern int  g_phone_tab;          /* PHONE_TAB_* */
 extern int  g_iface_mode;         /* 0 = Auto, 1 = Phone, 2 = Desktop (Edit -> Interface) */
-enum { PHONE_TAB_CLIPS, PHONE_TAB_MIXER, PHONE_TAB_WAVE, PHONE_TAB_LIBRARY, PHONE_TAB_COUNT };
+enum { PHONE_TAB_CLIPS, PHONE_TAB_MIXER, PHONE_TAB_WAVE, PHONE_TAB_COUNT };   /* (the library: the folder in the top bar) */
 #define PHONE_PAGE_TOP 54          /* 2.3: the header of a dialog shown as a page (Back) */
 #define PHONE_TABBAR_H   52
 #define PHONE_MINIFADER_H 30

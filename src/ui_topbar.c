@@ -1173,14 +1173,14 @@ void draw_phone_tabbar(Session *s, int screen_w, int screen_h)
     /* Stop: the real Stop button (also its MIDI Learn), a square on the left */
     float sw = h + 24.0f;
     draw_stop_button(s, 8.0f, y + 6.0f, sw - 16.0f, h - 12.0f);
-    static const char *names[] = { "Clips", "Mixer", "Wave", "Library", "MIDI Learn", "More" };
-    const int n = 6;
+    static const char *names[] = { "Clips", "Mixer", "Wave", "MIDI Learn", "More" };   /* (the library: the folder) */
+    const int n = 5;
     float w = ((float)screen_w - sw) / (float)n;
     Vector2 m = GetMousePosition();
     bool free_ui = !g_ctx_open && !g_ti_active && !g_audio_dlg_open;
     for (int i = 0; i < n; ++i) {
         Rectangle r = { sw + w * (float)i, y, w, h };
-        bool on = i < PHONE_TAB_COUNT ? (g_phone_tab == i && !g_phone_more) : (i == 4 ? g_midi_learn_mode : g_phone_more);
+        bool on = i < PHONE_TAB_COUNT ? (g_phone_tab == i && !g_phone_more) : (i == 3 ? g_midi_learn_mode : g_phone_more);
         bool hov = free_ui && CheckCollisionPointRec(m, r);
         if (on) {
             Color hl = g_theme.selection; hl.a = 40;
@@ -1191,11 +1191,11 @@ void draw_phone_tabbar(Session *s, int screen_w, int screen_h)
         ui_text(names[i], (int)(r.x + (w - (float)tw) * 0.5f), (int)(y + (h - 18.0f) * 0.5f), 16,
                 on || hov ? g_theme.text : g_theme.text_dim);
         DrawRectangle((int)r.x, (int)y + 12, 1, (int)h - 24, g_theme.grid_line);
-        if (i == 5 && (applog_new_errors() > 0 || audio_is_lost()))   /* the Log lives on the More page: a red dot */
+        if (i == 4 && (applog_new_errors() > 0 || audio_is_lost()))   /* the Log lives on the More page: a red dot */
             DrawCircleV((Vector2){ r.x + (w + (float)tw) * 0.5f + 10.0f, y + h * 0.5f - 8.0f }, 5.0f, g_theme.vu_red);
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             if (i < PHONE_TAB_COUNT) { ui_phone_set_tab(i); g_phone_more = false; }
-            else if (i == 4) ui_toggle_midi_learn();
+            else if (i == 3) ui_toggle_midi_learn();
             else g_phone_more = !g_phone_more;
         }
     }

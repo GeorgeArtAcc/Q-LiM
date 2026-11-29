@@ -375,7 +375,7 @@ static void phone_update(void)
     bool want = g_iface_mode == 1 || (g_iface_mode == 0 && GfxShortSideDp() < 600.0f && !GfxRealMouseSeen());
     if (want != g_phone) {
         g_phone = want;
-        if (g_fb) g_fb->visible = want ? (g_phone_tab == PHONE_TAB_LIBRARY) : false;
+        if (g_fb) g_fb->visible = false;
     }
 #endif
 }
@@ -866,6 +866,12 @@ void ui_init(FileBrowser *fb)
 
 void ui_toggle_library(void)
 {
+    if (g_phone && (g_phone_tab != PHONE_TAB_CLIPS || g_phone_more)) {   /* 2.3 phone: the library is next to the clips */
+        g_phone_more = false;
+        ui_phone_set_tab(PHONE_TAB_CLIPS);
+        if (g_fb && !g_fb->visible) fb_toggle(g_fb);
+        return;
+    }
     if (g_fb) fb_toggle(g_fb);
 }
 
@@ -2992,7 +2998,7 @@ static void ui_draw_world(Session *s)
         }
         static bool grid_press = false;         /* pressed anywhere among the clips (also on an empty cell) */
         static Vector2 gp0;
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GfxTouchFingers() > 0 &&
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && GfxTouchFingers() > 0 && !(g_phone && g_phone_tab != PHONE_TAB_CLIPS) &&
             CheckCollisionPointRec(GetMousePosition(), (Rectangle){ L.grid_x, L.grid_y, L.grid_w, L.grid_h })) {
             grid_press = true; gp0 = GetMousePosition();
         }
@@ -3081,8 +3087,9 @@ static void ui_draw_world(Session *s)
 
     phone_update();
     float lib_w = 0;
-    if (g_phone && g_fb) g_fb->visible = g_phone_tab == PHONE_TAB_LIBRARY;   /* 2.3: the Library tab */
-    if (g_fb && g_fb->visible) lib_w = LIBRARY_W;
+    /* 2.3 phone: the library (the folder in the top bar) only next to the clips */
+    bool lib_show = g_fb && g_fb->visible && (!g_phone || g_phone_tab == PHONE_TAB_CLIPS);
+    if (lib_show) lib_w = LIBRARY_W;
 
     float menu_offset = MENU_BAR_H;
     float grid_top = menu_offset + TOP_BAR_H + GAP;
@@ -3090,9 +3097,11 @@ static void ui_draw_world(Session *s)
 
     float wave_h = 0;
     float want_wave = g_waveform_h;
-    if (g_phone)                                    /* 2.3: the Wave tab = the waveform over almost everything */
-        want_wave = g_phone_tab == PHONE_TAB_WAVE ? grid_bottom - grid_top - (CHANNEL_FOOTER_H + CLIP_HEADER_H + 20.0f) - RESIZE_BAR_H - GAP : 0.0f;
-    if (want_wave >= WAVEFORM_MIN_H) {
+    /* 2.3 phone: the Wave tab = the waveform over the whole area (the clips are not shown, nor touched) */
+    bool wave_full = g_phone && g_phone_tab == PHONE_TAB_WAVE;
+    if (g_phone) want_wave = 0.0f;
+    if (wave_full) wave_h = grid_bottom - grid_top;
+    else if (want_wave >= WAVEFORM_MIN_H) {
         wave_h = want_wave;
         grid_bottom -= wave_h + RESIZE_BAR_H + GAP;
         if (grid_bottom < grid_top + 100) {
@@ -3165,12 +3174,15 @@ static void ui_draw_world(Session *s)
     bool footer_on = !g_footer_hidden;
     if (g_phone) {                                  /* 2.3: Clips = a small fader under each channel, Mixer = all faders */
         footer_on = g_phone_tab == PHONE_TAB_MIXER;
-        fh = g_phone_tab == PHONE_TAB_MIXER ? footer_max : (g_phone_tab == PHONE_TAB_CLIPS ? PHONE_MINIFADER_H : 0.0f);
+        /* the Mixer tab: only the faders (no clips), the channel names above them */
+        fh = g_phone_tab == PHONE_TAB_MIXER ? grid_bottom - grid_top - CLIP_HEADER_H - CLIP_TOP_GAP - h_scroll_h - 1.0f
+                                            : (g_phone_tab == PHONE_TAB_CLIPS ? PHONE_MINIFADER_H : 0.0f);
     }
 
     float clip_area_h = grid_bottom - grid_top - CLIP_HEADER_H - CLIP_TOP_GAP
                         - h_scroll_h - fh;
-    if (clip_area_h < 30) clip_area_h = 30;
+    if (clip_area_h < 30 && !(g_phone && g_phone_tab == PHONE_TAB_MIXER)) clip_area_h = 30;
+    if (clip_area_h < 1) clip_area_h = 1;
 
     /* Vertically: the rows + the "+" button for a new scene; if they do not fit - a scroll with a margin of one scene. */
     int nsc = s->scene_count;
@@ -3196,6 +3208,13 @@ static void ui_draw_world(Session *s)
     L.row_h = row_h;
     L.footer_y = grid_bottom - fh;
     L.footer_h = fh;
+    /* 2.3 phone, Mixer tab: a finger sliding sideways over the faders' panel (not on a fader) scrolls the channels */
+    if (g_phone && g_phone_tab == PHONE_TAB_MIXER) {
+        GfxTouchHScrollZone((Rectangle){ channels_x, L.footer_y, channels_w, fh });
+        g_scroll_x -= GfxTouchHScroll();
+    }
+    bool wf_shield = GfxMouseShieldGet();        /* 2.3: the Wave tab covers the clips: they do not see the finger */
+    if (wave_full) GfxMouseShield(true);
 
     float max_scroll_x = content_w - avail_ch_w;
     if (max_scroll_x < 0) max_scroll_x = 0;
@@ -3340,12 +3359,14 @@ static void ui_draw_world(Session *s)
     draw_menu_bar(s, GetScreenWidth());
     GfxUnzoomEnd();
     }
+    if (wave_full) GfxMouseShield(wf_shield);
     GfxUnzoomBegin();                        /* 1.3.12: the top bar (DSP, logo, BPM) keeps its size too */
     draw_top_bar(GetScreenWidth());
     GfxUnzoomEnd();
+    if (wave_full) GfxMouseShield(true);
 
     if (side_btns) {
-    draw_stop_button(s, scene_col_x, side_y, SCENE_COL_W, CLIP_HEADER_H);
+    if (!g_phone) draw_stop_button(s, scene_col_x, side_y, SCENE_COL_W, CLIP_HEADER_H);   /* 2.3 phone: in the tab bar */
 
     {
         float loop_y = side_y + CLIP_HEADER_H + 2;
@@ -3604,6 +3625,7 @@ static void ui_draw_world(Session *s)
 
     float scene_h_avail = (side_y - 2) - clip_y0;          /* the Scenes column ends above the buttons on the left */
     if (scene_h_avail < 10) scene_h_avail = 10;
+    if (g_phone && g_phone_tab == PHONE_TAB_MIXER) scene_h_avail = 0;   /* 2.3: the Mixer tab has no clips */
     BeginScissorMode((int)scene_col_x, (int)clip_y0,
                      SCENE_COL_W, (int)scene_h_avail);
     for (int i = first_vis_sc; i <= last_vis_sc; ++i) {
@@ -3777,11 +3799,12 @@ static void ui_draw_world(Session *s)
         }
     }
 
-    if (g_fb && g_fb->visible) {
+    if (lib_show) {
         draw_library(g_fb, GAP, grid_top, LIBRARY_W,
                      grid_bottom - grid_top);
     }
 
+    if (wave_full) GfxMouseShield(wf_shield);
     if (wave_h >= WAVEFORM_MIN_H) {
         float wave_y = screen_h - BOTTOM_BAR_H - GAP - wave_h;
         float wave_x = GAP;
@@ -3789,6 +3812,7 @@ static void ui_draw_world(Session *s)
 
         float rb_y = wave_y - RESIZE_BAR_H - 2;
         Rectangle rb_rect = { wave_x, rb_y, wave_w, RESIZE_BAR_H };
+        if (wave_full) rb_rect.width = 0.0f;           /* 2.3: no handle on the Wave tab */
 
 #ifdef __ANDROID__
         Rectangle rb_hit = { rb_rect.x, rb_rect.y - 12, rb_rect.width, rb_rect.height + 14 };   /* 2.3: a finger is wide */
@@ -3799,6 +3823,7 @@ static void ui_draw_world(Session *s)
                           && !g_ti_active && !g_ctx_open && !g_file_menu_open
                           && !g_audio_dlg_open;
         Color rb_col = rb_hovered ? g_theme.text_dim : g_theme.panel_bg;
+        if (!wave_full)
         DrawRectangle((int)wave_x, (int)rb_y,
                       (int)wave_w, RESIZE_BAR_H, rb_col);
 

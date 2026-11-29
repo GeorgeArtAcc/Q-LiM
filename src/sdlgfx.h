@@ -189,6 +189,8 @@ Vector2 GfxMouseTrue(void);           /* 1.3.12: the real mouse even in Eco (for
 /* 2.3 touch (Android; on other systems these answer "nothing"): */
 void GfxTouchZone(Rectangle r);           /* fingers landing here (faders) are not gestures: each drives its own */
 void GfxTouchPinchZone(Rectangle r);      /* two fingers here = pinch (the waveform) */
+void  GfxTouchHScrollZone(Rectangle r);   /* 2.3: a sideways slide there scrolls (GfxTouchHScroll: UI units this frame) */
+float GfxTouchHScroll(void);
 bool GfxTouchPinch(float *scale, float *center_x, float *dx);   /* this frame's pinch: size change, middle, sideways */
 int  GfxTouchFingers(void);
 bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh);   /* the fingers after the first */
