@@ -867,7 +867,16 @@ int main(int argc, char **argv)
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     perf_load();                                      /* 1.3.7: Edit > Performance (the drawing is chosen at start) */
     GfxSetRendererPref(perf_settings()->draw);
+#ifdef QLIM_TEST_PHONE
+    {   /* tests only (never in a real build): a window of a given size, e.g. QLIM_TEST_WIN=1846x822 */
+        int tw = 1600, th = 950;
+        const char *tws = getenv("QLIM_TEST_WIN");
+        if (tws) sscanf(tws, "%dx%d", &tw, &th);
+        InitWindow(tw, th, "Q-LiM");
+    }
+#else
     InitWindow(1600, 950, "Q-LiM");
+#endif
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
     MaximizeWindow();

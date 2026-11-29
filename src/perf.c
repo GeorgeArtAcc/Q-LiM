@@ -19,6 +19,14 @@
 #include <windows.h>
 #endif
 
+/* 2.3 Android: since 2.3 the size follows the screen's density (100 % = the phone design); the size set before
+ * (for the old tiny picture) would make it far too big -> its own key, starting at 100 % */
+#ifdef __ANDROID__
+#define PERF_ZOOM_KEY "zoom_dp"
+#else
+#define PERF_ZOOM_KEY "zoom"
+#endif
+
 static PerfSettings g_ps = { PERF_DRAW_AUTO, 0, true, true, 0, true, 1.0f, 0, false };
 
 PerfSettings *perf_settings(void) { return &g_ps; }
@@ -43,7 +51,7 @@ void perf_load(void)
         else if (sscanf(line, "idle_save=%63s", v) == 1) g_ps.idle_save = atoi(v) != 0;
         else if (sscanf(line, "sound_first=%63s", v) == 1) g_ps.sound_first = atoi(v) != 0;
         else if (sscanf(line, "meters=%63s", v) == 1) g_ps.meters = atoi(v) != 0;
-        else if (sscanf(line, "zoom=%63s", v) == 1) { g_ps.zoom = (float)atof(v); if (!(g_ps.zoom >= 0.5f && g_ps.zoom <= 2.5f)) g_ps.zoom = 1.0f; }
+        else if (sscanf(line, PERF_ZOOM_KEY "=%63s", v) == 1) { g_ps.zoom = (float)atof(v); if (!(g_ps.zoom >= 0.5f && g_ps.zoom <= 2.5f)) g_ps.zoom = 1.0f; }
         else if (sscanf(line, "waveform=%63s", v) == 1)
             g_ps.wave = !strcmp(v, "light") ? 2 : !strcmp(v, "smooth") ? 1 : 0;
         else if (sscanf(line, "gentle_uploads=%63s", v) == 1) g_ps.gentle = atoi(v) != 0;
@@ -69,7 +77,7 @@ void perf_save(void)
     if (g_ps.fps > 0) fprintf(f, "fps=%d\n", g_ps.fps); else fprintf(f, "fps=auto\n");
     fprintf(f, "idle_save=%d\nsound_first=%d\n", g_ps.idle_save ? 1 : 0, g_ps.sound_first ? 1 : 0);
     fprintf(f, "interface=%s\n", g_ps.eco == 2 ? "eco" : g_ps.eco == 1 ? "normal" : "auto");
-    fprintf(f, "meters=%d\nzoom=%.2f\n", g_ps.meters ? 1 : 0, (double)g_ps.zoom);
+    fprintf(f, "meters=%d\n" PERF_ZOOM_KEY "=%.2f\n", g_ps.meters ? 1 : 0, (double)g_ps.zoom);
     fprintf(f, "waveform=%s\n", g_ps.wave == 2 ? "light" : g_ps.wave == 1 ? "smooth" : "auto");
     fprintf(f, "gentle_uploads=%d\n", g_ps.gentle ? 1 : 0);
     fclose(f);

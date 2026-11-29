@@ -16,16 +16,19 @@
 extern bool g_phone, g_phone_more;
 #define MENU_BAR_H_BASE  (g_phone ? 0 : 28)   /* never zoomed (1.3.10); 2.3 phone: none (the More page instead) */
 #define MENU_BAR_H       (MENU_BAR_H_BASE / GfxGetZoom())   /* ... so the rest of the window starts here */
-#define TOP_BAR_H_BASE   44          /* 1.3.12: the top bar (DSP, logo, BPM) is never zoomed either ... */
+#define TOP_BAR_H_BASE   (g_phone ? 50 : 44)   /* 2.3: a phone: taller, buttons for the finger (TOP_BTN_H) */
+#define TOP_BTN_H        (g_phone ? 36.0f : 28.0f)
+/* 1.3.12: the top bar (DSP, logo, BPM) is never zoomed either ... */
 #define TOP_BAR_H        (TOP_BAR_H_BASE / GfxGetZoom())     /* ... so the zoomed rest makes room for it with this */
 /* 2.3: the phone layout (Android and ARM Linux only): a tab bar at the bottom instead of the shortcut line */
-#if defined(__ANDROID__) || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__)))
+#if defined(__ANDROID__) || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__))) || defined(QLIM_TEST_PHONE)
 #define QLIM_TOUCH_PLATFORM 1
 #endif
 /* g_phone: the phone layout is on now (always false on other systems); g_phone_more: its menu bar is shown */
 extern int  g_phone_tab;          /* PHONE_TAB_* */
 extern int  g_iface_mode;         /* 0 = Auto, 1 = Phone, 2 = Desktop (Edit -> Interface) */
 enum { PHONE_TAB_CLIPS, PHONE_TAB_MIXER, PHONE_TAB_WAVE, PHONE_TAB_LIBRARY, PHONE_TAB_COUNT };
+#define PHONE_PAGE_TOP 54          /* 2.3: the header of a dialog shown as a page (Back) */
 #define PHONE_TABBAR_H   52
 #define PHONE_MINIFADER_H 30
 #define BOTTOM_BAR_H     (g_phone ? PHONE_TABBAR_H : 28)
@@ -242,6 +245,7 @@ void draw_channel_footer(Session *s, int ch, float x, float y, float w, float h)
 void draw_channel_mini_fader(Session *s, int ch, float x, float y, float w, float h);   /* 2.3 phone: Clips tab */
 void ui_iface_cycle(void);                                                              /* 2.3: Edit -> Interface */
 void ui_phone_set_tab(int tab);
+void draw_phone_page_header(int screen_w);
 void draw_phone_tabbar(Session *s, int screen_w, int screen_h);                         /* 2.3: ui_topbar.c */
 void draw_phone_more_page(Session *s, int screen_w, int screen_h);
 Rectangle phone_more_rect(int screen_w, int screen_h);

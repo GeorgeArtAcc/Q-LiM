@@ -35,6 +35,9 @@
 #include <stdint.h>
 #include <ctype.h>
 
+/* 2.3 phone: the DSP indicator narrower (the name must fit in the middle of the top bar) */
+#define TOP_DSP_W (g_phone ? 112 : MASTER_W)
+
 // ============ Menu bar ============
 
 void draw_menu_bar(Session *s, int screen_w)
@@ -562,8 +565,8 @@ static void dsp_pct_text(char *out, size_t n, float v)
 
 static Rectangle dsp_widget_rect(int screen_w)
 {
-    return (Rectangle){ (float)(screen_w - MASTER_W - GAP), (float)(MENU_BAR_H_BASE + 7),
-                        (float)MASTER_W, (float)(TOP_BAR_H_BASE - 14) };
+    return (Rectangle){ (float)(screen_w - TOP_DSP_W - GAP), (float)(MENU_BAR_H_BASE + 7),
+                        (float)TOP_DSP_W, (float)(TOP_BAR_H_BASE - 14) };
 }
 
 Rectangle dsp_popup_rect(int screen_w)
@@ -826,15 +829,15 @@ static float draw_transport_group(float x, float y0)
     if (!s) return x;
     Vector2 m = GetMousePosition();
     bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_edit_menu_open && !g_play_menu_open && !g_audio_dlg_open;
-    float h = 28.0f, y = y0 + (TOP_BAR_H_BASE - h) * 0.5f;
+    float h = TOP_BTN_H, y = y0 + (TOP_BAR_H_BASE - h) * 0.5f;
 
     /* launch quantization */
     int qi = session_get_quant_mode(s);
     char ql[48];
-    if (qi >= 0) snprintf(ql, sizeof ql, "Launch: %s", QUANT_NAMES[qi]);
+    if (qi >= 0) snprintf(ql, sizeof ql, g_phone ? "%s" : "Launch: %s", QUANT_NAMES[qi]);   /* 2.3 phone: short */
     else snprintf(ql, sizeof ql, "Launch: %g b", (double)session_get_quantize(s));
     if (qi < 0) qi = QUANT_BAR;
-    float qw = (float)ui_text_w("Launch: 1/2 Bar", 14) + 22.0f;
+    float qw = (float)ui_text_w(g_phone ? "1/2 Bar" : "Launch: 1/2 Bar", 14) + 22.0f;
     Rectangle qr = { x, y, qw, h };
     bool qh = free_ui && CheckCollisionPointRec(m, qr);
     DrawRectangleRounded(qr, R_CELL, qh ? g_theme.cell_hover : g_theme.panel_bg2);
@@ -1020,7 +1023,7 @@ static float draw_transition_group(float x, float y0)
     if (!s) return x;
     Vector2 m = GetMousePosition();
     bool free_ui = !g_ti_active && !g_ctx_open && !g_file_menu_open && !g_edit_menu_open && !g_play_menu_open && !g_audio_dlg_open;
-    float h = 28.0f, y = y0 + (TOP_BAR_H_BASE - h) * 0.5f;
+    float h = TOP_BTN_H, y = y0 + (TOP_BAR_H_BASE - h) * 0.5f;
     float prog = session_transition_progress(s);
     bool held = session_automation_held(s);
     static const int ACT[4] = { MM_SCENE_BACK, MM_SCENE_NEXT, MM_FADE_TIME, MM_AUTO_STOP };
@@ -1089,7 +1092,7 @@ void draw_top_bar(int screen_w)
 
     /* 2.2.2: the library folder at the far left, before "Launch" (the library opens on that side) */
     float icon_w = 36;
-    float icon_h = 28;
+    float icon_h = TOP_BTN_H;
     float icon_x = 12.0f;
     float icon_y = y0 + (TOP_BAR_H_BASE - icon_h) / 2;
     bool lib_open = (g_fb && g_fb->visible);
@@ -1107,8 +1110,9 @@ void draw_top_bar(int screen_w)
     bool ih = CheckCollisionPointRec(m, ir);
     DrawRectangleRounded(ir, R_CELL, ih && !lib_open ? g_theme.cell_hover : icon_bg);
     DrawRectangleRoundedLines(ir, R_CELL, 1, g_theme.text_dim);
-    DrawRectangleRounded((Rectangle){ icon_x + 8, icon_y + 9, 9, 5 }, 1.5f, g_theme.selection);    /* folder */
-    DrawRectangleRounded((Rectangle){ icon_x + 6, icon_y + 12, 24, 10 }, 2, g_theme.selection);
+    float fy = icon_y + (icon_h - 28.0f) * 0.5f;     /* (the folder drawn for 28 high, in the middle) */
+    DrawRectangleRounded((Rectangle){ icon_x + 8, fy + 9, 9, 5 }, 1.5f, g_theme.selection);    /* folder */
+    DrawRectangleRounded((Rectangle){ icon_x + 6, fy + 12, 24, 10 }, 2, g_theme.selection);
     if (ih) {
         SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ui_toggle_library();
@@ -1117,7 +1121,7 @@ void draw_top_bar(int screen_w)
     const float shift = icon_w + 8.0f;               /* what the folder takes on the left */
     float group_r = draw_transport_group(12.0f + shift, (float)y0);
     /* 2.0.0: the scene transitions [<] [Next >] [4.0 s] [AUTO] on the right, next to the DSP indicator */
-    float right = (float)(screen_w - MASTER_W - GAP - 12) - 10.0f;
+    float right = (float)(screen_w - TOP_DSP_W - GAP - 12) - 10.0f;
     float group_l = right - transition_group_w();
     draw_transition_group(group_l, (float)y0);
     {   /* the name in the middle of the FREE space between the two groups - where the eye sees the centre
@@ -1130,6 +1134,34 @@ void draw_top_bar(int screen_w)
     }
 
     draw_dsp_widget(screen_w);
+}
+
+/* 2.3 phone: the header over a dialog shown as a whole page - Back (= Esc: every dialog closes with it, the More
+ * page is still there behind it), the name in the middle, a thin line on the right while the page scrolls */
+void draw_phone_page_header(int screen_w)
+{
+    GfxUnzoomBegin();
+    screen_w = GetScreenWidth();                     /* (at the normal size) */
+    const float hh = PHONE_PAGE_TOP;
+    DrawRectangle(0, 0, screen_w, (int)hh, g_theme.panel_bg);
+    DrawRectangle(0, (int)hh - 1, screen_w, 1, g_theme.grid_line);
+    Vector2 m = GetMousePosition();
+    Rectangle back = { 10, 8, 120, hh - 16 };
+    bool bh = CheckCollisionPointRec(m, back);
+    DrawRectangleRounded(back, R_CELL, bh ? g_theme.cell_hover : g_theme.panel_bg2);
+    DrawRectangleRoundedLines(back, R_CELL, 1, g_theme.text_dim);
+    DrawTriangle((Vector2){ back.x + 22, back.y + back.height * 0.5f - 7 }, (Vector2){ back.x + 13, back.y + back.height * 0.5f },
+                 (Vector2){ back.x + 22, back.y + back.height * 0.5f + 7 }, g_theme.text);
+    ui_text("Back", (int)(back.x + 34), (int)(back.y + (back.height - 18) * 0.5f), 18, g_theme.text);
+    if (bh && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) GfxPressKey(KEY_ESCAPE);
+    draw_wordmark((float)screen_w * 0.5f, hh * 0.5f, back.x + back.width + 10.0f, (float)screen_w - 10.0f);
+    float f = GfxPageScrollFrac();
+    if (f >= 0.0f) {                                 /* it scrolls: where we are (slide one finger up / down) */
+        float th = (float)GetScreenHeight() - hh, bar = th * 0.25f;
+        DrawRectangleRounded((Rectangle){ (float)screen_w - 6.0f, hh + 4.0f + (th - bar - 8.0f) * f, 4.0f, bar }, 2.0f,
+                             (Color){ g_theme.text_dim.r, g_theme.text_dim.g, g_theme.text_dim.b, 160 });
+    }
+    GfxUnzoomEnd();
 }
 
 /* 2.3 phone layout: the tab bar - Stop (all), the four views, MIDI Learn, More (the menu bar) */
@@ -1255,8 +1287,8 @@ static void pm_do(int a)
 
 Rectangle phone_more_rect(int screen_w, int screen_h)
 {
-    float y0 = MENU_BAR_H + TOP_BAR_H;
-    return (Rectangle){ 0, y0, (float)screen_w, (float)screen_h - PHONE_TABBAR_H - y0 };
+    (void)screen_w;                                  /* 2.3: over the top bar too (a page of its own, as the design) */
+    return (Rectangle){ 0, 0, (float)screen_w, (float)screen_h - PHONE_TABBAR_H };
 }
 
 void draw_phone_more_page(Session *s, int screen_w, int screen_h)
@@ -1269,34 +1301,35 @@ void draw_phone_more_page(Session *s, int screen_w, int screen_h)
     bool press = input && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 
     /* header: Back, the title, the group */
-    const float hh = 54.0f;
+    const float hh = 48.0f;
     DrawRectangle((int)pg.x, (int)pg.y, (int)pg.width, (int)hh, g_theme.panel_bg);
     DrawRectangle((int)pg.x, (int)(pg.y + hh - 1), (int)pg.width, 1, g_theme.grid_line);
-    Rectangle back = { pg.x + 10, pg.y + 8, 120, hh - 16 };
+    Rectangle back = { pg.x + 8, pg.y + 6, 104, hh - 12 };
     bool bh = input && CheckCollisionPointRec(m, back);
     DrawRectangleRounded(back, R_CELL, bh ? g_theme.cell_hover : g_theme.panel_bg2);
     DrawRectangleRoundedLines(back, R_CELL, 1, g_theme.text_dim);
     DrawTriangle((Vector2){ back.x + 22, back.y + back.height * 0.5f - 7 }, (Vector2){ back.x + 13, back.y + back.height * 0.5f },
                  (Vector2){ back.x + 22, back.y + back.height * 0.5f + 7 }, g_theme.text);
-    ui_text("Back", (int)(back.x + 34), (int)(back.y + (back.height - 18) * 0.5f), 18, g_theme.text);
+    ui_text("Back", (int)(back.x + 34), (int)(back.y + (back.height - 17) * 0.5f), 17, g_theme.text);
     if (bh && press) { g_phone_more = false; return; }
     static const char *groups[PM_COUNT] = { "File", "Edit", "Audio & MIDI", "Play", "Channel", "Look & Feel", "Help" };
     char title[64];
     snprintf(title, sizeof title, "More  /  %s", groups[g_pm_group]);
-    ui_text(title, (int)(back.x + back.width + 20), (int)(pg.y + (hh - 22) * 0.5f), 22, g_theme.text);
+    ui_text(title, (int)(back.x + back.width + 18), (int)(pg.y + (hh - 19) * 0.5f), 19, g_theme.text);
 
     /* left: the groups */
-    const float gw = 300.0f, rh = 56.0f;
-    float y = pg.y + hh + 8;
+    /* 2.3: the sizes of the phone design (rows 44 dp; 1 UI unit = 1 dp) */
+    const float gw = 240.0f, rh = 44.0f;
+    float y = pg.y + hh + 2;
     for (int g = 0; g < PM_COUNT; ++g) {
-        Rectangle r = { pg.x + 10, y, gw - 20, rh - 6 };
+        Rectangle r = { pg.x + 8, y, gw - 16, rh - 4 };
         bool on = g == g_pm_group;
         bool hov = input && CheckCollisionPointRec(m, r);
         Color bg = on ? g_theme.selection : (hov ? g_theme.cell_hover : g_theme.panel_bg2);
         if (on) bg.a = 60;
         DrawRectangleRounded(r, R_CELL, bg);
         if (on) DrawRectangle((int)r.x, (int)r.y + 6, 4, (int)r.height - 12, g_theme.selection);
-        ui_text(groups[g], (int)(r.x + 18), (int)(r.y + (r.height - 18) * 0.5f), 18, on ? g_theme.text : g_theme.text_dim);
+        ui_text(groups[g], (int)(r.x + 16), (int)(r.y + (r.height - 16) * 0.5f), 16, on ? g_theme.text : g_theme.text_dim);
         if (hov && press) g_pm_group = g;
         y += rh;
     }
@@ -1306,21 +1339,27 @@ void draw_phone_more_page(Session *s, int screen_w, int screen_h)
     const char *lab[12], *hint[12];
     int act[12];
     int n = pm_items(g_pm_group, lab, hint, act);
-    float x = pg.x + gw + 16, w = pg.width - gw - 32;
-    if (w > 760) w = 760;
-    y = pg.y + hh + 8;
+    /* more than 4: two columns (everything fits on a phone without scrolling) */
+    int cols = n > 4 ? 2 : 1;
+    const float ih = 52.0f, ig = 8.0f;
+    float x = pg.x + gw + 14, w = (pg.width - gw - 28 - (float)(cols - 1) * 10.0f) / (float)cols;
+    if (w > 640) w = 640;
+    float y_top = pg.y + hh + 8;
+    y = y_top;
     for (int i = 0; i < n; ++i) {
-        Rectangle r = { x, y, w, rh + 4 };
+        int row = cols == 2 ? i / 2 : i, col = cols == 2 ? i % 2 : 0;
+        Rectangle r = { x + (float)col * (w + 10.0f), y_top + (float)row * (ih + ig), w, ih };
+        y = r.y + ih + ig;
         bool hov = input && CheckCollisionPointRec(m, r);
         DrawRectangleRounded(r, R_CELL, hov ? g_theme.cell_hover : g_theme.panel_bg2);
-        int ty = hint[i] ? (int)(r.y + 9) : (int)(r.y + (r.height - 18) * 0.5f);
-        ui_text(lab[i], (int)(r.x + 18), ty, 18, g_theme.text);
-        if (hint[i]) ui_text(hint[i], (int)(r.x + 18), (int)(r.y + 33), 13, g_theme.text_dim);
+        DrawRectangleRoundedLines(r, R_CELL, 1, g_theme.grid_line);
+        int ty = hint[i] ? (int)(r.y + 7) : (int)(r.y + (r.height - 17) * 0.5f);
+        ui_text(lab[i], (int)(r.x + 16), ty, 17, g_theme.text);
+        if (hint[i]) ui_text(hint[i], (int)(r.x + 16), (int)(r.y + 30), 12, g_theme.text_dim);
         float cx = r.x + r.width - 24, cy = r.y + r.height * 0.5f;
         DrawLineEx((Vector2){ cx - 5, cy - 7 }, (Vector2){ cx + 2, cy }, 2.0f, g_theme.text_dim);
         DrawLineEx((Vector2){ cx + 2, cy }, (Vector2){ cx - 5, cy + 7 }, 2.0f, g_theme.text_dim);
         if (hov && press) pm_do(act[i]);
-        y += rh + 10;
     }
     if (g_pm_group == PM_CHANNEL) {
         char t[96];

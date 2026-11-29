@@ -3956,9 +3956,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
     if (g_ti_active && !g_ti_inline) {
         ui_text_input_update();
         ClearBackground(g_theme.bg);
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); ui_text_input_draw(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); ui_text_input_draw(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -3975,9 +3975,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_dragging_loop_marker = 0;
         file_menu_close();
         edit_menu_close();
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); dialogs_draw(s, GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); dialogs_draw(s, GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -3991,9 +3991,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_audio_settings_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_audio_settings_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -4007,9 +4007,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_about_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_about_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -4023,9 +4023,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_perf_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_perf_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -4036,9 +4036,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_active = false;
         g_drag_clip_active = false;
         g_waveform_dragging = false;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_collect_progress(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_collect_progress(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }
         GfxRoundAll(0.0f);
         return;
     }
@@ -4052,9 +4052,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_collect_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_collect_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }
         GfxRoundAll(0.0f);
         return;
     }
@@ -4068,9 +4068,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_loud_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_loud_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }
         GfxRoundAll(0.0f);
         return;
     }
@@ -4084,9 +4084,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_plugins_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_plugins_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -4101,9 +4101,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_appearance_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_appearance_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }
@@ -4117,9 +4117,9 @@ void ui_draw(Session *s, int *out_sel_ch, int *out_sel_scene)
         g_drag_clip_src_scene = -1;
         g_waveform_dragging = false;
         g_dragging_loop_marker = 0;
-        ui_draw_backdrop_world(s);
+        if (!g_phone) ui_draw_backdrop_world(s);   /* 2.3: a phone page covers it */
         GfxRoundAll(R_CELL);                 /* step 36g: the dialogs - with rounded corners */
-        GfxUnzoomBegin(); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_midi_settings_dialog(GetScreenWidth(), GetScreenHeight()); GfxUnzoomEnd();   /* 1.3.11: dialogs keep their size */
+        { bool pg_ = GfxPageBegin(g_phone, PHONE_PAGE_TOP, g_theme.bg); GfxHoverLayer((Rectangle){ 0, 0, 1e6f, 1e6f }); draw_midi_settings_dialog(GetScreenWidth(), GetScreenHeight()); GfxPageEnd(); if (pg_) draw_phone_page_header(GetScreenWidth()); }   /* 1.3.11: dialogs keep their size */
         GfxRoundAll(0.0f);
         return;
     }

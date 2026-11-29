@@ -105,6 +105,16 @@ static inline int iround(float v) { return v >= 0.0f ? (int)(v + 0.5f) : -(int)(
 /* UI units -> physical pixels (rounded to a whole pixel) */
 static inline int D(float v) { return iround(v * g_scale); }
 
+/* 2.3 phone: a dialog drawn as a whole page (GfxPageBegin): bigger (g_scale), moved (these offsets, physical pixels,
+ * added where the drawing reaches the renderer) and scrolled. Off (0) everywhere else - a computer never uses it. */
+static bool  g_pg_on;                 /* between GfxPageBegin and GfxPageEnd */
+static int   g_pg_dx, g_pg_dy;        /* the offset */
+static bool  g_pg_hide;               /* the first frame of a page (its size is not known yet): nothing is drawn */
+static float g_pg_scroll;             /* how far a page is scrolled (physical pixels) */
+static long long g_frame_no;          /* frames drawn (BeginDrawing) */
+#define PG_VW 960                     /* the screen a dialog sees on a page (UI units; as a small computer window) */
+#define PG_VH 820
+
 static inline void set_color(Color c)
 {
     SDL_SetRenderDrawColor(g_ren, c.r, c.g, c.b, c.a);
@@ -150,6 +160,20 @@ static void update_scale(void)
             float k = ddpi / 96.0f;
             if (k > 1.01f && k < 4.0f) dpi = k;
         }
+    }
+#endif
+#ifdef __ANDROID__
+    /* 2.3 Android: the window is in real pixels -> the scale comes from the screen's density (1 UI unit = 1 dp:
+     * a Pixel 9a is then 923 x 411 units - the size of the phone design). Asked again only when the size changes. */
+    {
+        static int aw = -1, ah = -1; static float ak = 1.0f;
+        if (ww != aw || wh != ah) {
+            float ddpi = 0.0f;
+            int di = SDL_GetWindowDisplayIndex(g_win);
+            ak = (SDL_GetDisplayDPI(di < 0 ? 0 : di, &ddpi, NULL, NULL) == 0 && ddpi >= 100.0f && ddpi < 900.0f) ? ddpi / 160.0f : 1.0f;
+            aw = ww; ah = wh;
+        }
+        dpi *= ak;
     }
 #endif
     g_base_scale = dpi * g_user_scale;
@@ -226,10 +250,12 @@ void GfxGLRestore(void)
 
 /* the SDL window (for plugwin.c - its X11 id) */
 void *GfxSdlWindow(void) { return g_win; }
-int  GetScreenWidth(void)  { return (int)((float)g_drawable_w / g_scale + 0.5f); }
-int  GetScreenHeight(void) { return (int)((float)g_drawable_h / g_scale + 0.5f); }
+int  GetScreenWidth(void)  { return g_pg_on ? PG_VW : (int)((float)g_drawable_w / g_scale + 0.5f); }
+int  GetScreenHeight(void) { return g_pg_on ? PG_VH : (int)((float)g_drawable_h / g_scale + 0.5f); }
 
 static void poll_events(void);
+static int g_key_inject;              /* 2.3: a key "pressed" in the next frame (GfxPressKey) */
+void GfxPressKey(int key) { g_key_inject = key; }
 
 void InitWindow(int width, int height, const char *title)
 {
@@ -845,13 +871,23 @@ static bool rc_finish(RCmd *c, int x0, int y0, int x1, int y1, unsigned h)
 
 static void gfx_clip(const SDL_Rect *r)
 {
+    SDL_Rect pr;
+    if (g_pg_on && r) { pr = *r; pr.x += g_pg_dx; pr.y += g_pg_dy; r = &pr; }
     if (!g_rec) { SDL_RenderSetClipRect(g_ren, r); return; }
     g_clip_on = r != NULL;
     if (r) g_clip_cur = *r;
 }
+static SDL_Rect *pg_rects(const SDL_Rect *r, int n)       /* 2.3: a page's rectangles, moved */
+{
+    static SDL_Rect *buf; static int cap;
+    if (n > cap) { SDL_Rect *nb = realloc(buf, sizeof *nb * (size_t)n); if (!nb) return NULL; buf = nb; cap = n; }
+    for (int i = 0; i < n; ++i) { buf[i] = r[i]; buf[i].x += g_pg_dx; buf[i].y += g_pg_dy; }
+    return buf;
+}
 static void gfx_rects(const SDL_Rect *r, int n, Color col)
 {
-    if (n <= 0) return;
+    if (n <= 0 || g_pg_hide) return;
+    if (g_pg_on && !(r = pg_rects(r, n))) return;
     if (!g_rec) { set_color(col); fill_rects_now(r, n, col.a); return; }
     RCmd *c = rc_new(RC_RECTS);
     if (!c || !ar_put(r, sizeof(SDL_Rect) * (size_t)n, &c->off)) return;
@@ -882,7 +918,13 @@ static void gfx_clear(Color col)
 }
 static void gfx_geom(const SDL_Vertex *v, int n, const int *idx, int ni)
 {
-    if (n <= 0 || ni <= 0) return;
+    if (n <= 0 || ni <= 0 || g_pg_hide) return;
+    if (g_pg_on) {                                    /* 2.3: a page: moved */
+        static SDL_Vertex *buf; static int cap;
+        if (n > cap) { SDL_Vertex *nb = realloc(buf, sizeof *nb * (size_t)n); if (!nb) return; buf = nb; cap = n; }
+        for (int i = 0; i < n; ++i) { buf[i] = v[i]; buf[i].position.x += (float)g_pg_dx; buf[i].position.y += (float)g_pg_dy; }
+        v = buf;
+    }
     if (!g_rec) { SDL_RenderGeometry(g_ren, NULL, v, n, idx, ni); return; }
     RCmd *c = rc_new(RC_GEOM);
     size_t o2;
@@ -901,7 +943,8 @@ static void gfx_geom(const SDL_Vertex *v, int n, const int *idx, int ni)
 }
 static void gfx_copy(SDL_Texture *t, unsigned serial, Color mod, SDL_Rect dst)
 {
-    if (!t) return;
+    if (!t || g_pg_hide) return;
+    if (g_pg_on) { dst.x += g_pg_dx; dst.y += g_pg_dy; }
     if (!g_rec) {
         SDL_SetTextureColorMod(t, mod.r, mod.g, mod.b);
         SDL_SetTextureAlphaMod(t, mod.a);
@@ -1171,7 +1214,17 @@ static void shape_play(int kind, const float *p, int np, Color c)
 }
 static void shape_draw(int kind, const float *p, int np, Color c)
 {
-    if (!g_rec) { shape_play(kind, p, np, c); return; }
+    if (!g_rec) { shape_play(kind, p, np, c); return; }   /* (a page: moved where the spans are drawn) */
+    if (g_pg_hide) return;
+    if (g_pg_on) {                                    /* 2.3: recorded for later: moved now */
+        static float *buf; static int cap;
+        if (np > cap) { float *nb = realloc(buf, sizeof *nb * (size_t)np); if (!nb) return; buf = nb; cap = np; }
+        memcpy(buf, p, sizeof *buf * (size_t)np);
+        if (kind == SH_RRECT || kind == SH_GRAD) { buf[0] += (float)g_pg_dx; buf[1] += (float)g_pg_dy; buf[2] += (float)g_pg_dx; buf[3] += (float)g_pg_dy; }
+        else if (kind == SH_RING) { buf[0] += (float)g_pg_dx; buf[1] += (float)g_pg_dy; }
+        else for (int i = 0; i + 1 < np; i += 2) { buf[i] += (float)g_pg_dx; buf[i + 1] += (float)g_pg_dy; }
+        p = buf;
+    }
     float x0, y0, x1, y1;
     if (kind == SH_RRECT || kind == SH_GRAD) { x0 = p[0]; y0 = p[1]; x1 = p[2]; y1 = p[3]; }
     else if (kind == SH_RING) { x0 = p[0] - p[3]; x1 = p[0] + p[3]; y0 = p[1] - p[3]; y1 = p[1] + p[3]; }
@@ -1340,8 +1393,17 @@ static void round_fill(Rectangle r, Color c)
     rr_geom(r, round_r(r.width, r.height), 0.0f, c);
 }
 
+/* 2.3 phone pages: the first big rectangle a dialog draws is its window - its size and place are kept for the next
+ * frame (how big the page shows it, where it starts) */
+static bool      g_pg_measure, g_pg_rnext_ok, g_pg_r_ok;
+static Rectangle g_pg_r, g_pg_rnext;
+static inline void pg_note(float x, float y, float w, float h)
+{
+    if (g_pg_measure && w >= 200.0f && h >= 80.0f) { g_pg_rnext = (Rectangle){ x, y, w, h }; g_pg_rnext_ok = true; g_pg_measure = false; }
+}
 void DrawRectangle(int x, int y, int w, int h, Color c)
 {
+    if (g_pg_measure) pg_note((float)x, (float)y, (float)w, (float)h);
     if (round_ok((float)w, (float)h)) { round_fill((Rectangle){ (float)x, (float)y, (float)w, (float)h }, c); return; }
     fill_ui_rect((float)x, (float)y, (float)w, (float)h, c);
 }
@@ -1369,6 +1431,7 @@ void DrawRectangleGradientV(float x, float y, float w, float h, Color top, Color
 }
 void DrawRectangleRec(Rectangle r, Color c)
 {
+    if (g_pg_measure) pg_note(r.x, r.y, r.width, r.height);
     if (round_ok(r.width, r.height)) { round_fill(r, c); return; }
     fill_ui_rect((float)(int)r.x, (float)(int)r.y, (float)(int)r.width, (float)(int)r.height, c);
 }
@@ -1663,7 +1726,7 @@ static void rr_geom(Rectangle r, float radius, float thick, Color c)
     (void)bx; (void)by;
 }
 
-void DrawRectangleRounded(Rectangle r, float radius, Color c) { rr_geom(r, radius, 0.0f, c); }
+void DrawRectangleRounded(Rectangle r, float radius, Color c) { if (g_pg_measure) pg_note(r.x, r.y, r.width, r.height); rr_geom(r, radius, 0.0f, c); }
 void DrawRectangleRoundedLines(Rectangle r, float radius, float thick, Color c) { rr_geom(r, radius, thick < 1 ? 1 : thick, c); }
 
 /* ---- scissor ---- */
@@ -1804,6 +1867,10 @@ static bool   t_tap_release;
 static SDL_FRect t_zone[T_MAXZ], t_zone_next[T_MAXZ];
 static int    t_nzone, t_nzone_next;
 static SDL_FRect t_pz, t_pz_next;     /* the pinch area (w = 0: none) */
+static SDL_FRect t_pgz, t_pgz_next;   /* 2.3: a page that scrolls (w = 0: none) */
+static bool   t_defer_pg;             /* the waiting press is on such a page: moving = scrolling, never a click */
+static bool   t_pscroll;              /* the first finger scrolls the page */
+static float  t_py;
 
 static double t_now(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
 static bool t_in(const SDL_FRect *r, float x, float y) { return r->w > 0 && x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h; }
@@ -1861,7 +1928,7 @@ static void touch_two_start(double now)
     t_pinch_d0 = hypotf(a->x - b->x, a->y - b->y);
     t_pinch_cx0 = (a->x + b->x) * 0.5f;
     if (t_defer) {                            /* the left press never happened: nothing to undo */
-        t_defer = false;
+        t_defer = false; t_defer_pg = false;
         t_swallow = true;
         return;
     }
@@ -1887,7 +1954,7 @@ static void touch_event(const SDL_Event *e)
             t_id0 = e->tfinger.fingerId; t_have0 = true;
             t_x0 = t_x = px; t_y0 = t_y = py;
             t_t0 = now; t_tmove = 0.0;
-            t_two = 0;
+            t_two = 0; t_pscroll = false;
             if (t_inj == 0) t_swallow = false;
         } else if (t_nf == 2 && t_two == 0) {
             /* a finger on a fader (either of the two) = fader fingers, not a gesture */
@@ -1926,7 +1993,15 @@ static void touch_event(const SDL_Event *e)
 /* every frame: the pinch of this frame */
 static void touch_frame(void)
 {
-    if (t_defer && t_inj == 0 && (t_tmove != 0.0 || t_now() - t_defer_t > 0.15)) {   /* one finger after all */
+    if (t_defer && t_defer_pg && t_inj == 0) {      /* 2.3 a page: moved -> it scrolls; held still -> the press */
+        if (t_tmove != 0.0) { t_defer = false; t_defer_pg = false; t_pscroll = true; t_swallow = true; t_py = t_y; }
+        else if (t_now() - t_defer_t > 0.3) { t_defer = false; t_defer_pg = false; t_inj = 5; }
+    }
+    if (t_pscroll) {
+        if (t_have0) { g_pg_scroll -= t_y - t_py; t_py = t_y; }
+        else t_pscroll = false;
+    }
+    if (t_defer && !t_defer_pg && t_inj == 0 && (t_tmove != 0.0 || t_now() - t_defer_t > 0.15)) {   /* one finger after all */
         t_defer = false;
         t_inj = 5;
     }
@@ -1943,6 +2018,7 @@ static void touch_frame(void)
     memcpy(t_zone, t_zone_next, sizeof(SDL_FRect) * (size_t)t_nzone_next);
     t_nzone = t_nzone_next; t_nzone_next = 0;
     t_pz = t_pz_next; t_pz_next = (SDL_FRect){ 0, 0, 0, 0 };
+    t_pgz = t_pgz_next; t_pgz_next = (SDL_FRect){ 0, 0, 0, 0 };
 }
 
 /* the first finger let go after holding still 0.5 s -> a right click instead of the left release */
@@ -1992,7 +2068,8 @@ bool GfxRealMouseSeen(void) { return g_real_mouse; }
 void GfxTouchZone(Rectangle r)
 {
 #ifdef __ANDROID__
-    if (t_nzone_next < T_MAXZ) t_zone_next[t_nzone_next++] = (SDL_FRect){ r.x * g_scale, r.y * g_scale, r.width * g_scale, r.height * g_scale };
+    float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
+    if (t_nzone_next < T_MAXZ) t_zone_next[t_nzone_next++] = (SDL_FRect){ r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
 #else
     (void)r;
 #endif
@@ -2000,7 +2077,8 @@ void GfxTouchZone(Rectangle r)
 void GfxTouchPinchZone(Rectangle r)
 {
 #ifdef __ANDROID__
-    t_pz_next = (SDL_FRect){ r.x * g_scale, r.y * g_scale, r.width * g_scale, r.height * g_scale };
+    float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
+    t_pz_next = (SDL_FRect){ r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
 #else
     (void)r;
 #endif
@@ -2038,8 +2116,9 @@ bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fr
     }
     if (k < 0) return false;
     if (id) *id = (long long)t_f[k].id;
-    if (pos) *pos = (Vector2){ t_f[k].x / g_scale, t_f[k].y / g_scale };
-    if (start) *start = (Vector2){ t_f[k].x0 / g_scale, t_f[k].y0 / g_scale };
+    float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
+    if (pos) *pos = (Vector2){ (t_f[k].x - ox) / g_scale, (t_f[k].y - oy) / g_scale };
+    if (start) *start = (Vector2){ (t_f[k].x0 - ox) / g_scale, (t_f[k].y0 - oy) / g_scale };
     if (fresh) *fresh = t_f[k].isnew;
     return true;
 #else
@@ -2069,6 +2148,8 @@ static void poll_events(void)
     g_mouse_delta = (Vector2){ 0.0f, 0.0f };
     g_char_n = 0;
     g_drop_ready = false;
+    if (g_key_inject > 0 && g_key_inject < NKEYS) g_key_pressed[g_key_inject] = true;   /* 2.3 (GfxPressKey) */
+    g_key_inject = 0;
 
     SDL_Event e;
     bool drop_batch = false;
@@ -2109,10 +2190,16 @@ static void poll_events(void)
                 g_mouse = (Vector2){ mx, my };
                 continue;
             }
+            if (t_in(&t_pgz, mx, my)) {            /* 2.3 on a page that scrolls: a slide must not press a button */
+                t_defer = true; t_defer_pg = true; t_defer_t = t_now(); t_tap_release = false;
+                t_ix = mx; t_iy = my;
+                g_mouse = (Vector2){ mx, my };
+                continue;
+            }
         }
         if (t_defer && e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) continue;
         if (t_defer && e.type == SDL_MOUSEBUTTONUP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT) {
-            t_defer = false;                       /* a quick tap in the waveform: press + release now */
+            t_defer = false; t_defer_pg = false;   /* a quick tap in the waveform: press + release now */
             t_tap_release = true;
             t_inj = 5;
             continue;
@@ -2265,11 +2352,16 @@ Vector2 GetMousePosition(void)
     /* 1.3.9 Eco: a mouse that only moves does not exist for the interface (no hover highlights, nothing to redraw);
      * it is there as soon as a button, the wheel or a key is used */
     if (g_eco && !g_frame_active) return (Vector2){ -20000.0f, -20000.0f };   /* (see GfxHoverCheck) */
-    return (Vector2){ g_mouse.x / g_scale, g_mouse.y / g_scale };
+    return GfxMouseTrue();
 }
+static float g_pg_top_px;             /* 2.3: a page's header (physical pixels): the dialog does not see the mouse there */
 Vector2 GfxMouseTrue(void)
 {
     if (MOUSE_OFF) return (Vector2){ -10000.0f, -10000.0f };
+    if (g_pg_on) {
+        if (g_mouse.y < g_pg_top_px) return (Vector2){ -30000.0f, -30000.0f };
+        return (Vector2){ (g_mouse.x - (float)g_pg_dx) / g_scale, (g_mouse.y - (float)g_pg_dy) / g_scale };
+    }
     return (Vector2){ g_mouse.x / g_scale, g_mouse.y / g_scale };
 }
 Vector2 GetMouseDelta(void)
@@ -2294,7 +2386,7 @@ void GfxMouseRelative(bool on)
     }
 }
 int GetMouseClicks(int b) { return (!MOUSE_OFF && b >= 0 && b < 3 && g_btn_pressed[b]) ? g_btn_clicks[b] : 0; }
-bool IsMouseButtonPressed(int b)  { return !MOUSE_OFF && b >= 0 && b < 3 && g_btn_pressed[b]; }
+bool IsMouseButtonPressed(int b)  { return !MOUSE_OFF && !(g_pg_on && g_mouse.y < g_pg_top_px) && b >= 0 && b < 3 && g_btn_pressed[b]; }
 static volatile int g_ext_dialog;     /* step 36l: a foreign window is open (file chooser) - the "freeze" is not an error */
 bool GfxExternalDialogActive(void) { return g_ext_dialog > 0; }
 void GfxRaiseWindow(void) { if (g_win) { SDL_RestoreWindow(g_win); SDL_RaiseWindow(g_win); } }
@@ -2358,7 +2450,7 @@ void UnloadDroppedFiles(FilePathList files)
     drop_clear();
 }
 
-Vector2 GetDropPosition(void) { return (Vector2){ g_drop_pos.x / g_scale, g_drop_pos.y / g_scale }; }
+Vector2 GetDropPosition(void) { if (g_pg_on) return (Vector2){ (g_drop_pos.x - (float)g_pg_dx) / g_scale, (g_drop_pos.y - (float)g_pg_dy) / g_scale }; return (Vector2){ g_drop_pos.x / g_scale, g_drop_pos.y / g_scale }; }
 
 /* ====================================================================== */
 /*  Frame                                                                  */
@@ -2500,6 +2592,7 @@ bool GfxDialogShown(void) { return g_bd_prev_calls > 0 || g_bd_calls > 0; }   /*
 
 void GfxDialogBackdrop(int dim_alpha)
 {
+    if (g_pg_on) { g_bd_calls++; return; }            /* 2.3: a page has its own plain background */
     int first = (g_bd_calls++ == 0);
     bool dark = g_eco || !g_bd_blur;                  /* 1.3.17: always darkened, never blurred (as in Eco) */
     if (first && g_bd_want && !dark) { g_bd_want = false; bd_capture(); }
@@ -2523,6 +2616,7 @@ void BeginDrawing(void)
     if (g_bd_prev_calls == 0 && g_bd_calls == 0) bd_free();
     g_bd_prev_calls = g_bd_calls;
     g_bd_calls = 0;
+    g_frame_no++;
     g_frame_start = SDL_GetPerformanceCounter();
     update_scale();
     g_cursor_req = MOUSE_CURSOR_DEFAULT;     /* ui.c raises it only while over the handle */
@@ -2809,6 +2903,59 @@ void  GfxSetZoom(float z) { g_zoom = z < 0.5f ? 0.5f : z > 2.5f ? 2.5f : z; }
 float GfxGetZoom(void) { return g_zoom; }
 void GfxUnzoomBegin(void) { if (g_unzoom++ == 0) { g_saved_scale = g_scale; g_scale = g_base_scale; } }
 void GfxUnzoomEnd(void) { if (g_unzoom > 0 && --g_unzoom == 0) g_scale = g_saved_scale; }
+
+/* 2.3 phone: a dialog as a whole page under a header `top` units high: as wide as the screen (bigger for the finger),
+ * from the top, scrolled with one finger (or the wheel) when it is taller than the screen. on = false: only the
+ * normal size (GfxUnzoomBegin), as on a computer. */
+static long long g_pg_frame = -10;
+static float g_pg_smax;
+bool GfxPageBegin(bool on, float top, Color bg)
+{
+    GfxUnzoomBegin();
+    if (!on) return false;
+    bool fresh = g_pg_frame < g_frame_no - 1;         /* no page in the last frame: a new one */
+    g_pg_frame = g_frame_no;
+    if (fresh) { g_pg_scroll = 0.0f; g_pg_r_ok = false; }
+    float s0 = g_scale, W = (float)g_drawable_w, H = (float)g_drawable_h;
+    float top_px = top * s0, margin = 10.0f * s0;
+    gfx_clip(NULL);
+    fill_dev_rect(0, 0, g_drawable_w, g_drawable_h, bg);
+    Rectangle r = g_pg_r_ok ? g_pg_r : (Rectangle){ PG_VW * 0.5f - 320.0f, PG_VH * 0.5f - 240.0f, 640.0f, 480.0f };
+    float k = (W - 2.0f * margin) / (r.width * s0);
+    if (k > 1.7f) k = 1.7f;
+    if (k < 0.5f) k = 0.5f;
+    float s = s0 * k, avail = H - top_px, ch = r.height * s + 2.0f * margin;
+    g_pg_smax = ch > avail ? ch - avail : 0.0f;
+    if (g_wheel != 0.0f && g_pg_smax > 0.0f) g_pg_scroll -= g_wheel * 60.0f * s0;
+    if (g_pg_scroll > g_pg_smax) g_pg_scroll = g_pg_smax;
+    if (g_pg_scroll < 0.0f) g_pg_scroll = 0.0f;
+    g_pg_dx = iround((W - r.width * s) * 0.5f - r.x * s);
+    g_pg_dy = g_pg_smax > 0.0f ? iround(top_px + margin - g_pg_scroll - r.y * s)
+                               : iround(top_px + (avail - r.height * s) * 0.5f - r.y * s);
+    g_scale = s;
+    g_pg_top_px = top_px;
+    g_pg_on = true;
+    g_pg_hide = !g_pg_r_ok;                           /* not measured yet: this frame only measures */
+    g_pg_measure = true; g_pg_rnext_ok = false;
+#ifdef __ANDROID__
+    t_pgz_next = g_pg_smax > 0.0f ? (SDL_FRect){ 0.0f, top_px, W, avail } : (SDL_FRect){ 0, 0, 0, 0 };
+#endif
+    if (g_pg_hide) g_last_input = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+    return true;
+}
+void GfxPageEnd(void)
+{
+    if (g_pg_on) {
+        g_pg_on = false; g_pg_hide = false; g_pg_measure = false;
+        if (g_pg_rnext_ok) {
+            if (g_pg_r_ok && fabsf(g_pg_rnext.width - g_pg_r.width) > 1.0f) g_pg_scroll = 0.0f;   /* another dialog */
+            g_pg_r = g_pg_rnext; g_pg_r_ok = true;
+        }
+        gfx_clip(NULL);
+    }
+    GfxUnzoomEnd();
+}
+float GfxPageScrollFrac(void) { return g_pg_smax > 0.0f ? g_pg_scroll / g_pg_smax : -1.0f; }
 bool GfxEco(void) { return g_eco; }
 
 /* ---- 1.3.11: Eco - a simple hover: one thin outline around the smallest thing under the mouse ---- */

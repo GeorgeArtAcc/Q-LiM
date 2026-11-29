@@ -196,6 +196,11 @@ double GfxTouchHeldStill(void);
 float GfxShortSideDp(void);               /* 2.3: the screen's shorter side in dp (a phone < 600) */
 bool  GfxRealMouseSeen(void);             /* 2.3: a real mouse was used (not a finger) */
 bool  GfxBackgroundTick(void);
+/* 2.3 phone: a dialog as a whole page (see sdlgfx.c); a computer calls it with on = false (= GfxUnzoomBegin) */
+bool  GfxPageBegin(bool on, float top, Color bg);
+void  GfxPageEnd(void);
+float GfxPageScrollFrac(void);          /* how far the page is scrolled 0..1, -1 = it does not scroll */
+void  GfxPressKey(int key);             /* 2.3: the key counts as pressed in the next frame (a Back button = Esc) */
 bool  GfxDialogShown(void);               /* 2.3: a dialog (with its dimmed backdrop) is on screen */            /* 2.3 Android: in the background -> waits a little, reads events, true */           /* how long the first finger stayed still before it moved (s) */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */
 {
