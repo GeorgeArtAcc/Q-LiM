@@ -1113,6 +1113,7 @@ void draw_plugins_dialog(int screen_w, int screen_h)
     DrawRectangleRec(area, g_theme.bg);
     DrawRectangleLinesEx(area, 1, g_theme.grid_line);
     float *scroll = &g_pl_scroll[g_pl_tab];
+    GfxTouchScrollZone(area, 60.0f, false);   /* 2.3: a finger slide scrolls */
     if (CheckCollisionPointRec(m, area)) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) *scroll -= wh * 60.0f;
@@ -1686,6 +1687,7 @@ void draw_midi_settings_dialog(int screen_w, int screen_h)
 
     Vector2 mouse = GetMousePosition();
     Rectangle list_r = { (float)(dlg_x + 16), (float)list_y, (float)(dlg_w - 32), (float)list_h };
+    if (rows > visible_rows) GfxTouchScrollZone(list_r, (float)row_h, true);   /* 2.3: a finger slide scrolls */
     if (CheckCollisionPointRec(mouse, list_r)) {
         float wh = GetMouseWheelMove();
         if (wh > 0.0f) g_midi_settings_scroll--;

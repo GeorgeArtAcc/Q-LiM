@@ -25,6 +25,30 @@ cd "$HOME" 2>/dev/null
 # 2.3 test help: what the tablet has for MIDI (a file the Files app can show and send)
 mkdir -p "$HOME/Documents" 2>/dev/null
 { echo "== /dev/snd"; ls -l /dev/snd; echo "== cards"; cat /proc/asound/cards; echo "== seq clients";
-  cat /proc/asound/seq/clients; echo "== midi"; ls /proc/asound/card*/midi* 2>&1; echo "== groups"; id; } \
+  cat /proc/asound/seq/clients; echo "== midi"; ls /proc/asound/card*/midi* 2>&1; echo "== groups"; id;
+  echo "== usb"; for d in /sys/bus/usb/devices/*; do [ -f "$d/product" ] && echo "$(basename "$d"): $(cat "$d/product") [class $(cat "$d/bDeviceClass" 2>/dev/null)]"; done;
+  ls -l /dev/bus/usb/*/* 2>&1 | head -20; echo "== qmlscene"; command -v qmlscene; } \
   > "$HOME/Documents/qlim-midi-check.txt" 2>&1
-exec "$APP/qlim" "$@" > "$HOME/Documents/qlim-log.txt" 2>&1   # (Beta: in Documents, easy to send)
+LOG="$HOME/Documents/qlim-log.txt"                   # (Beta: in Documents, easy to send)
+# "Open with Q-LiM" (the Files app): the Content Hub helper passes the files on to Q-LiM
+mkdir -p "$HOME/.config/qlim"
+HP=""
+if command -v qmlscene >/dev/null 2>&1; then
+    qmlscene "$APP/qlim-open.qml" 2>&1 | while IFS= read -r line; do
+        case "$line" in
+            *QLIM_OPEN:*) p="${line#*QLIM_OPEN:}"
+                          printf '%s\n' "$p" > "$HOME/.config/qlim/open_request.tmp" &&
+                          mv -f "$HOME/.config/qlim/open_request.tmp" "$HOME/.config/qlim/open_request"
+                          echo "open-with: $p" >> "$C/open-with.log" ;;
+            *) echo "$line" >> "$C/open-with.log" ;;
+        esac
+    done &
+    HP=$!
+else
+    echo "open-with: no qmlscene on this system" > "$C/open-with.log"
+fi
+"$APP/qlim" "$@" > "$LOG" 2>&1
+RC=$?
+pkill -f "$APP/qlim-open.qml" 2>/dev/null
+[ -n "$HP" ] && kill "$HP" 2>/dev/null
+exit $RC

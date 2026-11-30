@@ -205,6 +205,7 @@ float GfxPageScrollFrac(void);          /* how far the page is scrolled 0..1, -1
 void  GfxPressKey(int key);             /* 2.3: the key counts as pressed in the next frame (a Back button = Esc) */
 void  GfxModalBegin(void);              /* 2.3: Q-LiM's own waiting window (Ubuntu Touch file windows) */
 void  GfxModalEnd(void);
+void  GfxTouchScrollZone(Rectangle r, float notch, bool whole);   /* 2.3: a finger slide here = the wheel (notch = UI units per wheel step; whole = only full steps) */
 void  GfxTextInputKick(int x, int y, int w, int h);   /* 2.3: ask for the on-screen keyboard again */
 bool  GfxDialogShown(void);               /* 2.3: a dialog (with its dimmed backdrop) is on screen */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */

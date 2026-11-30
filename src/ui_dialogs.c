@@ -220,6 +220,7 @@ static void draw_routing_inputs(Session *s, int sw, int sh)
     float max_scroll = total_h > view_h ? total_h - view_h : 0.0f;
     Vector2 mouse = GetMousePosition();
     bool menu_open = g_rim_ch >= 0;
+    if (!menu_open && max_scroll > 0) GfxTouchScrollZone((Rectangle){ (float)dx, (float)list_top, (float)dlg_w, view_h }, 60.0f, false);   /* 2.3: a finger slide scrolls */
     if (!menu_open && CheckCollisionPointRec(mouse, (Rectangle){ (float)dx, (float)list_top, (float)dlg_w, view_h })) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f && !(mouse.x >= chx && mouse.x < chx + CH_W)) g_rin_scroll -= wh * 60.0f;
@@ -528,6 +529,7 @@ static void draw_routing(Session *s, int sw, int sh)
     float max_scroll = total_h > view_h ? total_h - view_h : 0.0f;
 
     Rectangle list_r = { (float)(dx), (float)list_top, (float)dlg_w, view_h };
+    if (max_scroll > 0) GfxTouchScrollZone(list_r, 60.0f, false);   /* 2.3: a finger slide scrolls */
     if (CheckCollisionPointRec(mouse, list_r) && !(max_hcol > 0 && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)))) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) g_routing_scroll -= wh * 60.0f;
@@ -812,6 +814,7 @@ static void draw_shortcuts(int sw, int sh)
     int content = h1 > h2 ? h1 : h2;
     float max_scroll = content > vh ? (float)(content - vh) : 0.0f;
     Vector2 m = GetMousePosition();
+    if (max_scroll > 0) GfxTouchScrollZone((Rectangle){ (float)dx, (float)top, (float)dlg_w, (float)vh }, 50.0f, false);   /* 2.3: a finger slide scrolls */
     if (CheckCollisionPointRec(m, (Rectangle){ (float)dx, (float)top, (float)dlg_w, (float)vh })) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) g_sc_scroll -= wh * 50.0f;
@@ -1936,6 +1939,7 @@ static void draw_schedule(Session *s, int sw, int sh)
     if (g_sch_scroll < 0) g_sch_scroll = 0;
     {
         Rectangle lr = { (float)lx, (float)cy, (float)(w - 40), (float)(rows * 28) };
+        GfxTouchScrollZone(lr, 28.0f, true);   /* 2.3: a finger slide scrolls */
         if (CheckCollisionPointRec(GetMousePosition(), lr)) {
             float wh = GetMouseWheelMove();
             if (wh < 0) g_sch_scroll++;
@@ -2791,6 +2795,7 @@ static void draw_sound_cards(int sw, int sh)
         if (rows == 0) ui_text("(no other sound card found - plug one in / connect the speaker, then Refresh list)", lx + 12, list_y + 6, 13, g_theme.text_dim);
         float max_sc = (float)(rows * 34 - list_h);
         if (max_sc < 0) max_sc = 0;
+        if (max_sc > 0) GfxTouchScrollZone((Rectangle){ (float)lx, (float)list_y, (float)(w - 40), (float)list_h }, 40.0f, false);   /* 2.3: a finger slide scrolls */
         if (CheckCollisionPointRec(m, (Rectangle){ (float)lx, (float)list_y, (float)(w - 40), (float)list_h })) {
             float wh = GetMouseWheelMove();
             if (wh != 0.0f) g_cards_scroll -= wh * 40.0f;

@@ -2166,6 +2166,7 @@ int draw_dropdown_list(int id,
             scroll_offset = current - visible_items + 1;
     }
 
+    if (count > visible_items) GfxTouchScrollZone((Rectangle){ x, y, w, (float)list_h }, (float)item_h, true);   /* 2.3: a finger slide scrolls */
     if (inside) {
         float wheel = GetMouseWheelMove();
         if (wheel != 0.0f) {
@@ -2291,6 +2292,7 @@ static void draw_log_popup(int screen_w)
     DrawLine((int)r.x + 6, (int)ly - 3, (int)(r.x + r.width - 6), (int)ly - 3, g_theme.grid_line);
     int vis = (int)(lh / LOG_ROW_H);
     int n = applog_count();
+    GfxTouchScrollZone((Rectangle){ r.x, r.y + 30, r.width, r.height - 30 }, LOG_ROW_H * 3.0f, true);   /* 2.3: a finger slide scrolls */
     if (inside) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) g_log_scroll += (int)(wh * 3);
@@ -2494,6 +2496,7 @@ static void draw_queue_panel(Session *s)
     }
 
     /* wheel: scrolling a long list */
+    if (qn > rows) GfxTouchScrollZone(r, (float)Q_ROW_H, true);   /* 2.3: a finger slide scrolls */
     if (inside && qn > rows) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) g_q_scroll -= (int)(wh > 0 ? 1 : -1);
@@ -2667,6 +2670,7 @@ static void draw_route_popup(Session *s)
 
     Vector2 m = GetMousePosition();
     const float max_scroll = content_h - h > 0 ? content_h - h : 0;
+    if (max_scroll > 0) GfxTouchScrollZone(r, 3 * row, false);   /* 2.3: a finger slide scrolls */
     if (max_scroll > 0 && CheckCollisionPointRec(m, r)) {
         float wh = GetMouseWheelMove();
         if (wh != 0) g_rt_scroll -= wh * 3 * row;

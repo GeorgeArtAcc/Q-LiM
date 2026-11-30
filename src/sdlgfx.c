@@ -1890,6 +1890,16 @@ static bool   t_defer_h;              /* the waiting press is there: sideways = 
 static bool   t_hscroll;
 static float  t_hx, t_hdx;            /* the finger's last x / this frame's sideways move (physical pixels) */
 static float  t_py;
+/* 2.3: lists that a one-finger slide scrolls (the open drop-down, dialog lists ...): the slide becomes the
+ * mouse wheel, a tap stays a click (GfxTouchScrollZone) */
+#define T_MAXS 16
+typedef struct { SDL_FRect r; float notch; bool whole; } TScroll;
+static TScroll t_sz[T_MAXS], t_sz_next[T_MAXS];
+static int    t_nsz, t_nsz_next;
+static int    t_defer_s;              /* 1 + the zone the waiting press is in (0: none) */
+static bool   t_vscroll;              /* the first finger turns the wheel */
+static TScroll t_vz;                  /* ... of this zone */
+static float  t_vy, t_vacc;
 
 static double t_now(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
 static bool t_in(const SDL_FRect *r, float x, float y) { return r->w > 0 && x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h; }
@@ -1947,7 +1957,7 @@ static void touch_two_start(double now)
     t_pinch_d0 = hypotf(a->x - b->x, a->y - b->y);
     t_pinch_cx0 = (a->x + b->x) * 0.5f;
     if (t_defer) {                            /* the left press never happened: nothing to undo */
-        t_defer = false; t_defer_pg = false; t_defer_h = false;
+        t_defer = false; t_defer_pg = false; t_defer_h = false; t_defer_s = 0;
         t_swallow = true;
         return;
     }
@@ -1973,7 +1983,7 @@ static void touch_event(const SDL_Event *e)
             t_id0 = e->tfinger.fingerId; t_have0 = true;
             t_x0 = t_x = px; t_y0 = t_y = py;
             t_t0 = now; t_tmove = 0.0;
-            t_two = 0; t_pscroll = false; t_hscroll = false;
+            t_two = 0; t_pscroll = false; t_hscroll = false; t_vscroll = false;
             if (t_inj == 0) t_swallow = false;
         } else if (t_nf == 2 && t_two == 0) {
             /* a finger on a fader (either of the two) = fader fingers, not a gesture */
@@ -2016,6 +2026,24 @@ static void touch_frame(void)
         if (t_tmove != 0.0) { t_defer = false; t_defer_pg = false; t_pscroll = true; t_swallow = true; t_py = t_y; }
         else if (t_now() - t_defer_t > 0.3) { t_defer = false; t_defer_pg = false; t_inj = 5; }
     }
+    if (t_defer && t_defer_s && t_inj == 0) {        /* 2.3 a list: moved -> the wheel; held still -> the press */
+        if (t_tmove != 0.0) {
+            t_vz = t_sz[t_defer_s - 1];
+            t_defer = false; t_defer_s = 0;
+            t_vscroll = true; t_swallow = true; t_vy = t_y; t_vacc = 0.0f;
+        } else if (t_now() - t_defer_t > 0.3) { t_defer = false; t_defer_s = 0; t_inj = 5; }
+    }
+    if (t_vscroll) {
+        if (t_have0) {
+            float n = (t_y - t_vy) / t_vz.notch;  /* the finger down = the list follows it = wheel up */
+            t_vy = t_y;
+            if (t_vz.whole) {
+                t_vacc += n;
+                while (t_vacc >= 1.0f) { g_wheel += 1.0f; t_vacc -= 1.0f; }
+                while (t_vacc <= -1.0f) { g_wheel -= 1.0f; t_vacc += 1.0f; }
+            } else g_wheel += n;
+        } else t_vscroll = false;
+    }
     t_hdx = 0.0f;
     if (t_defer && t_defer_h && t_inj == 0) {       /* 2.3 the Mixer: sideways -> it scrolls; else the press */
         if (t_tmove != 0.0) {
@@ -2032,7 +2060,7 @@ static void touch_frame(void)
         if (t_have0) { g_pg_scroll -= t_y - t_py; t_py = t_y; }
         else t_pscroll = false;
     }
-    if (t_defer && !t_defer_pg && !t_defer_h && t_inj == 0 && (t_tmove != 0.0 || t_now() - t_defer_t > 0.15)) {   /* one finger after all */
+    if (t_defer && !t_defer_pg && !t_defer_h && !t_defer_s && t_inj == 0 && (t_tmove != 0.0 || t_now() - t_defer_t > 0.15)) {   /* one finger after all */
         t_defer = false;
         t_inj = 5;
     }
@@ -2051,6 +2079,8 @@ static void touch_frame(void)
     t_pz = t_pz_next; t_pz_next = (SDL_FRect){ 0, 0, 0, 0 };
     t_pgz = t_pgz_next; t_pgz_next = (SDL_FRect){ 0, 0, 0, 0 };
     t_hz = t_hz_next; t_hz_next = (SDL_FRect){ 0, 0, 0, 0 };
+    memcpy(t_sz, t_sz_next, sizeof(TScroll) * (size_t)t_nsz_next);
+    t_nsz = t_nsz_next; t_nsz_next = 0;
 }
 
 /* the first finger let go after holding still 0.5 s -> a right click instead of the left release */
@@ -2104,6 +2134,18 @@ void GfxTouchZone(Rectangle r)
     if (t_nzone_next < T_MAXZ) t_zone_next[t_nzone_next++] = (SDL_FRect){ r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
 #else
     (void)r;
+#endif
+}
+void GfxTouchScrollZone(Rectangle r, float notch, bool whole)
+{
+#ifdef GFX_TOUCH
+    if (t_nsz_next < T_MAXS && notch > 0.0f && r.width > 0 && r.height > 0) {
+        float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
+        SDL_FRect fr = { r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
+        t_sz_next[t_nsz_next++] = (TScroll){ fr, notch * g_scale, whole };   /* (notch in pixels) */
+    }
+#else
+    (void)r; (void)notch; (void)whole;
 #endif
 }
 void GfxTouchHScrollZone(Rectangle r)
@@ -2240,6 +2282,16 @@ static void poll_events(void)
                 g_mouse = (Vector2){ mx, my };
                 continue;
             }
+            {                                      /* 2.3 a list that scrolls (the last one drawn = on top) */
+                int zk = -1;
+                for (int i = t_nsz - 1; i >= 0 && zk < 0; --i) if (t_in(&t_sz[i].r, mx, my)) zk = i;
+                if (zk >= 0 && !t_in_zone(mx, my)) {
+                    t_defer = true; t_defer_s = zk + 1; t_defer_t = t_now(); t_tap_release = false;
+                    t_ix = mx; t_iy = my;
+                    g_mouse = (Vector2){ mx, my };
+                    continue;
+                }
+            }
             if (t_in(&t_hz, mx, my) && !t_in_zone(mx, my)) {   /* 2.3 the Mixer (not on a fader: those move at once) */
                 t_defer = true; t_defer_h = true; t_defer_t = t_now(); t_tap_release = false;
                 t_ix = mx; t_iy = my;
@@ -2255,7 +2307,7 @@ static void poll_events(void)
         }
         if (t_defer && e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) continue;
         if (t_defer && e.type == SDL_MOUSEBUTTONUP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == SDL_BUTTON_LEFT) {
-            t_defer = false; t_defer_pg = false; t_defer_h = false;   /* a quick tap in the waveform: press + release now */
+            t_defer = false; t_defer_pg = false; t_defer_h = false; t_defer_s = 0;   /* a quick tap in the waveform: press + release now */
             t_tap_release = true;
             t_inj = 5;
             continue;

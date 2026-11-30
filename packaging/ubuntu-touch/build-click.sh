@@ -20,7 +20,8 @@ strip --strip-debug $R/qlim $R/qlim-separate
 cp assets/DejaVuSans.ttf $R/assets/
 cp assets/icons/qlim-256.png $R/assets/icons/
 cp LICENSE $R/
-cp packaging/ubuntu-touch/qlim-ut.sh packaging/ubuntu-touch/qlim.desktop packaging/ubuntu-touch/qlim.apparmor $R/
+cp packaging/ubuntu-touch/qlim-ut.sh packaging/ubuntu-touch/qlim.desktop packaging/ubuntu-touch/qlim.apparmor \
+   packaging/ubuntu-touch/qlim-content.json packaging/ubuntu-touch/qlim-open.qml $R/
 chmod 755 $R/qlim-ut.sh
 # the ALSA -> PulseAudio plugin
 MA=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo aarch64-linux-gnu)
@@ -52,7 +53,8 @@ cat > $R/manifest.json <<MAN
     "hooks": {
         "qlim": {
             "apparmor": "qlim.apparmor",
-            "desktop": "qlim.desktop"
+            "desktop": "qlim.desktop",
+            "content-hub": "qlim-content.json"
         }
     }
 }

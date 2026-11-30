@@ -1269,6 +1269,7 @@ static void draw_fx_strip(Session *s, int ch, float x, float y, float w, float h
     int maxs = n - rows; if (maxs < 0) maxs = 0;
     if (g_fx_scroll[ch] > maxs) g_fx_scroll[ch] = maxs;
     if (g_fx_scroll[ch] < 0) g_fx_scroll[ch] = 0;
+    if (free && n > rows) GfxTouchScrollZone((Rectangle){ x, list_y, w, h - 16 - plus_h }, (float)FX_ROW_H, true);   /* 2.3: a finger slide scrolls */
     if (free && CheckCollisionPointRec(m, (Rectangle){ x, y, w, h })) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f && n > rows) g_fx_scroll[ch] -= wh > 0 ? 1 : -1;
@@ -1400,6 +1401,7 @@ void draw_fx_picker(Session *s)
     int cw = ui_text_w(cnt, 10);
     ui_text(cnt, (int)(sf.x + sf.width - cw - 6), (int)sf.y + 4, 10, g_theme.text_dim);
 
+    GfxTouchScrollZone((Rectangle){ r.x, r.y + HDR, r.width, r.height - HDR }, RH * 3.0f, true);   /* 2.3: a finger slide scrolls */
     if (CheckCollisionPointRec(m, r)) {
         float wh = GetMouseWheelMove();
         if (wh != 0.0f) g_fxp_scroll -= (int)(wh * 3);
