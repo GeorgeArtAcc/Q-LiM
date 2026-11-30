@@ -31,6 +31,7 @@
 #define DEFAULT_FRAMES_PER_BUFFER 256
 #define MAX_OUTPUT_CHANNELS       MAX_HW_OUT
 
+static bool dev_hidden(const PaDeviceInfo *info);   /* 2.3 (below) */
 static Session  *g_session = NULL;
 static PaStream *g_stream  = NULL;
 
@@ -216,6 +217,7 @@ static int is_virtual_device(const PaDeviceInfo *info)
     };
     const PaHostApiInfo *api = Pa_GetHostApiInfo(info->hostApi);
     if (!api || api->type != paALSA) return 0;          /* only ALSA has these "fake" devices */
+    if (strstr(info->name, " (system)")) return 1;      /* 2.3 Ubuntu Touch: a PulseAudio output (qlim-ut.sh) */
     if (strncmp(info->name, "surround", 8) == 0) return 1;   /* surround21/40/41/50/51/71 */
     for (int i = 0; names[i]; ++i) {
         size_t n = strlen(names[i]);
@@ -880,7 +882,8 @@ int audio_outx_candidates(OutxDevCfg *out, int *maxch, int max)
         if (!ha) continue;
         if (main_jack) { if (ha->type != paALSA) continue; }
         else if (main_api >= 0 && di->hostApi != main_api) continue;
-        if (is_virtual_device(di)) continue;
+        if (is_virtual_device(di) && !strstr(di->name, " (system)")) continue;   /* (2.3: those are real outputs) */
+        if (dev_hidden(di)) continue;                     /* 2.3 Ubuntu Touch: the tablet's chip parts */
         memset(&out[n], 0, sizeof out[n]);
         out[n].kind = OUTX_KIND_PA;
         out[n].channels = usable_channels(di);
@@ -1260,6 +1263,27 @@ const char *audio_get_host_api_name(int index)
     return info ? info->name : "?";
 }
 
+/* 2.3 Ubuntu Touch: the tablet's own sound chip shows up as dozens of ALSA "hw:2,N" parts (speaker, earpiece,
+ * modem, Bluetooth ...) that Android's sound system owns - they are not usable from here. Only the system sound
+ * ("default"/"pulse", through PulseAudio) and USB sound cards are listed. */
+static bool dev_hidden(const PaDeviceInfo *info)
+{
+#ifdef QLIM_UBUNTU_TOUCH
+    const PaHostApiInfo *h = info ? Pa_GetHostApiInfo(info->hostApi) : NULL;
+    if (!h || h->type != paALSA) return false;
+    if (strcmp(info->name, "pulse") == 0) return true;                 /* the same as "default" */
+    const char *hw = strstr(info->name, "(hw:");
+    if (!hw) return false;
+    int card = atoi(hw + 4);
+    char p[64];
+    snprintf(p, sizeof p, "/proc/asound/card%d/usbid", card);
+    return access(p, F_OK) != 0;                                        /* not a USB card: the tablet's chip */
+#else
+    (void)info;
+    return false;
+#endif
+}
+
 int audio_get_device_count(int host_api_index)
 {
     if (audio_host_api_is_pipewire(host_api_index)) {
@@ -1273,6 +1297,7 @@ int audio_get_device_count(int host_api_index)
         if (!info || info->maxOutputChannels <= 0) continue;
         if (host_api_index >= 0 && info->hostApi != host_api_index) continue;
         if (api_unusable_here(info->hostApi)) continue;           /* WASAPI on XP: nothing to choose */
+        if (dev_hidden(info)) continue;
         count++;
     }
     return count;
@@ -1305,6 +1330,7 @@ const char *audio_get_device_name(int host_api_index,
         if (!info || info->maxOutputChannels <= 0) continue;
         if (host_api_index >= 0 && info->hostApi != host_api_index) continue;
         if (api_unusable_here(info->hostApi)) continue;
+        if (dev_hidden(info)) continue;
 
         if (idx == device_local_index) {
             if (out_global_index) *out_global_index = i;

@@ -19,8 +19,33 @@ pcm.!default { type pulse }
 ctl.!default { type pulse }
 pcm.pulse { type pulse }
 ctl.pulse { type pulse }
+<$C/asound-sinks.conf>
 CONF
 export ALSA_CONFIG_PATH="$C/asound.conf"
+# 2.3: every PulseAudio output (the tablet's speakers, Bluetooth headphones ...) as its own device with a clear
+# name - "Tablet speakers (system)", "Bluetooth - <name> (system)". USB cards are left out: Q-LiM uses them
+# directly. Looked at again every few seconds (a Bluetooth headset connected later: Audio > Refresh shows it).
+PACTL=$(command -v pactl 2>/dev/null || echo "$APP/bin/pactl")
+gen_sinks() {
+    "$PACTL" list sinks 2>/dev/null | awk -F': ' '/^[ \t]*Name: /{n=$2} /^[ \t]*Description: /{print n "\t" $2}' |
+    while IFS="$(printf '\t')" read -r n d; do
+        case "$n" in
+            auto_null|*.monitor) continue ;;
+            alsa_output.usb*|*usb-*) continue ;;
+            *bluez*) l="Bluetooth - $d" ;;
+            *primary*|*droid*|sink.*) [ -n "$TAB" ] && continue; TAB=1; l="Tablet speakers" ;;
+            *) l="$d" ;;
+        esac
+        l=$(printf '%s' "$l" | tr -d '":,{}[]\\$')
+        printf 'pcm."%s (system)" { type pulse; device "%s"; hint { show on; description "%s" } }\n' "$l" "$n" "$l"
+    done
+}
+gen_sinks > "$C/asound-sinks.conf" 2>/dev/null || : > "$C/asound-sinks.conf"
+( while sleep 4; do
+      gen_sinks > "$C/asound-sinks.new" 2>/dev/null
+      cmp -s "$C/asound-sinks.new" "$C/asound-sinks.conf" || mv -f "$C/asound-sinks.new" "$C/asound-sinks.conf"
+  done ) &
+SW=$!
 cd "$HOME" 2>/dev/null
 # 2.3 test help: what the tablet has for MIDI (a file the Files app can show and send)
 mkdir -p "$HOME/Documents" 2>/dev/null
@@ -65,4 +90,5 @@ fi
 RC=$?
 pkill -f "$APP/qlim-open.qml" 2>/dev/null
 [ -n "$HP" ] && kill "$HP" 2>/dev/null
+kill "$SW" 2>/dev/null
 exit $RC
