@@ -26,14 +26,30 @@ export ALSA_CONFIG_PATH="$C/asound.conf"
 # name - "Tablet speakers (system)", "Bluetooth - <name> (system)". USB cards are left out: Q-LiM uses them
 # directly. Looked at again every few seconds (a Bluetooth headset connected later: Audio > Refresh shows it).
 PACTL=$(command -v pactl 2>/dev/null || echo "$APP/bin/pactl")
+# the tablet's own output: the system's default when that is the tablet's (not USB/Bluetooth), remembered for
+# when a USB card becomes the default; else the "primary" one. (2.3 test 26: the first droid sink was silent)
+TABF="$C/tablet-sink"
+pick_tablet() {
+    def=$("$PACTL" get-default-sink 2>/dev/null)
+    case "$def" in
+        ""|*usb*|*bluez*|auto_null) ;;
+        *) printf '%s\n' "$def" > "$TABF" ;;
+    esac
+    [ -s "$TABF" ] && { cat "$TABF"; return; }
+    lst=$("$PACTL" list short sinks 2>/dev/null | awk '{print $2}' | grep -v -e usb -e bluez -e auto_null)
+    p=$(printf '%s\n' "$lst" | grep primary | head -1)
+    [ -n "$p" ] && echo "$p" || printf '%s\n' "$lst" | head -1
+}
 gen_sinks() {
+    T=$(pick_tablet)
     "$PACTL" list sinks 2>/dev/null | awk -F': ' '/^[ \t]*Name: /{n=$2} /^[ \t]*Description: /{print n "\t" $2}' |
     while IFS="$(printf '\t')" read -r n d; do
         case "$n" in
             auto_null|*.monitor) continue ;;
             alsa_output.usb*|*usb-*) continue ;;
             *bluez*) l="Bluetooth - $d" ;;
-            *primary*|*droid*|sink.*) [ -n "$TAB" ] && continue; TAB=1; l="Tablet speakers" ;;
+            "$T") l="Tablet speakers" ;;
+            *primary*|*droid*|sink.*) continue ;;   # the tablet's other internal outputs (silent)
             *) l="$d" ;;
         esac
         l=$(printf '%s' "$l" | tr -d '":,{}[]\\$')
