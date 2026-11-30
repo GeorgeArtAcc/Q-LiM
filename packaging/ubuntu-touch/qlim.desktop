@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Q-LiM
+Comment=Live clip launcher
+Exec=qlim-ut.sh %U
+Icon=assets/icons/qlim-256.png
+Terminal=false
+Type=Application
+X-Lomiri-Touch=true

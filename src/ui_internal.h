@@ -24,6 +24,10 @@ extern bool g_phone, g_phone_more;
 #if defined(__ANDROID__) || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__))) || defined(QLIM_TEST_PHONE)
 #define QLIM_TOUCH_PLATFORM 1
 #endif
+/* 2.3: the finger gestures in the UI (scrolling lists with a finger, a folder opens when the finger lifts ...) */
+#if defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
+#define QLIM_FINGERS 1
+#endif
 /* g_phone: the phone layout is on now (always false on other systems); g_phone_more: its menu bar is shown */
 extern int  g_phone_tab;          /* PHONE_TAB_* */
 extern int  g_iface_mode;         /* 0 = Auto, 1 = Phone, 2 = Desktop (Edit -> Interface) */

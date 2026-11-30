@@ -34,6 +34,8 @@ src/audio_pw.o: CFLAGS += -isystem $(PW_DIR)/pipewire-0.3 -isystem $(PW_DIR)/spa
 
 # Include all headers
 CFLAGS += $(SDL_CFLAGS) $(PORTAUDIO_CFLAGS) $(SNDFILE_CFLAGS) -DHAVE_RUBBERBAND -I$(RB_DIR)
+# 2.3: extra defines for special builds only (the Ubuntu Touch .click: QLIM_EXTRA_CFLAGS=-DQLIM_UBUNTU_TOUCH)
+CFLAGS += $(QLIM_EXTRA_CFLAGS)
 
 # System libraries
 SYS_LIBS := -lm -lpthread -ldl -lrt -lX11

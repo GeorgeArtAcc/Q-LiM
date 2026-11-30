@@ -138,6 +138,10 @@ static void gfx_clear(Color col);
 static void gfx_geom(const SDL_Vertex *v, int n, const int *idx, int ni);
 static void gfx_clip(const SDL_Rect *r);
 
+/* 2.3: the touch gestures (see touch_event): Android, and the Ubuntu Touch build (QLIM_UBUNTU_TOUCH, only there) */
+#if defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
+#define GFX_TOUCH 1
+#endif
 static void update_scale(void)
 {
     int ww = 1, wh = 1, ow = 1, oh = 1;
@@ -174,6 +178,17 @@ static void update_scale(void)
             aw = ww; ah = wh;
         }
         dpi *= ak;
+    }
+#endif
+#ifdef QLIM_UBUNTU_TOUCH
+    /* 2.3 Ubuntu Touch: Lomiri says how big its "grid unit" is (GRID_UNIT_PX, 8 = 100 %) -> the same size as its apps */
+    {
+        const char *gu = getenv("GRID_UNIT_PX");
+        float k = gu ? (float)atof(gu) / 8.0f : 0.0f;
+        /* ... but a tablet must still fit the computer layout (about 1000 x 620 units); smaller: Edit -> size */
+        if (k > (float)ow / 1000.0f) k = (float)ow / 1000.0f;
+        if (k > (float)oh / 620.0f) k = (float)oh / 620.0f;
+        if (dpi < 1.01f && k >= 1.0f && k <= 4.0f) dpi = k;
     }
 #endif
     g_base_scale = dpi * g_user_scale;
@@ -1831,7 +1846,7 @@ static void char_push(const char *utf8)
 static SDL_Event g_held;          /* mouse: an event left for the next frame (see poll_events) */
 static bool      g_have_held;
 
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
 /* 2.3 Android: touch on top of SDL's "the first finger = the left mouse button" (a phone has no right button,
  * no wheel and many fingers):
  *  - hold one finger still for 0.5 s and lift it -> right click (menus); hold, then slide = the normal drag;
@@ -2084,7 +2099,7 @@ bool GfxRealMouseSeen(void) { return g_real_mouse; }
 /* ---- 2.3 touch, for the UI (empty answers where there is no touch) ---- */
 void GfxTouchZone(Rectangle r)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
     if (t_nzone_next < T_MAXZ) t_zone_next[t_nzone_next++] = (SDL_FRect){ r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
 #else
@@ -2093,7 +2108,7 @@ void GfxTouchZone(Rectangle r)
 }
 void GfxTouchHScrollZone(Rectangle r)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     t_hz_next = (SDL_FRect){ r.x * g_scale, r.y * g_scale, r.width * g_scale, r.height * g_scale };
 #else
     (void)r;
@@ -2101,7 +2116,7 @@ void GfxTouchHScrollZone(Rectangle r)
 }
 float GfxTouchHScroll(void)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     return t_hdx / g_scale;
 #else
     return 0.0f;
@@ -2109,7 +2124,7 @@ float GfxTouchHScroll(void)
 }
 void GfxTouchPinchZone(Rectangle r)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     float ox = g_pg_on ? (float)g_pg_dx : 0.0f, oy = g_pg_on ? (float)g_pg_dy : 0.0f;
     t_pz_next = (SDL_FRect){ r.x * g_scale + ox, r.y * g_scale + oy, r.width * g_scale, r.height * g_scale };
 #else
@@ -2118,7 +2133,7 @@ void GfxTouchPinchZone(Rectangle r)
 }
 bool GfxTouchPinch(float *scale, float *center_x, float *dx)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     if (!t_pinch_on) return false;
     if (scale) *scale = t_pinch_scale;
     if (center_x) *center_x = t_pinch_cx0 / g_scale;
@@ -2131,7 +2146,7 @@ bool GfxTouchPinch(float *scale, float *center_x, float *dx)
 }
 int GfxTouchFingers(void)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     return t_nf;
 #else
     return 0;
@@ -2141,7 +2156,7 @@ int GfxTouchFingers(void)
  * in this frame. false = no such finger. */
 bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     int k = -1, n = 0;
     for (int j = 0; j < t_nf; ++j) {
         if (t_have0 && t_f[j].id == t_id0) continue;
@@ -2162,7 +2177,7 @@ bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fr
 /* how long the first finger was held still before it moved (s); 0 with a mouse */
 double GfxTouchHeldStill(void)
 {
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     if (!t_have0 && t_tmove == 0.0) return 0.0;
     return (t_tmove != 0.0 ? t_tmove : t_now()) - t_t0;
 #else
@@ -2191,10 +2206,12 @@ static void poll_events(void)
      * the interface "misses" the release and the next click becomes a drag (moving a clip).
      * After a button event everything mouse-related (button/motion) is left for the next frame. */
     bool btn_now = false;
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     for (int j = 0; j < t_nf; ++j) t_f[j].isnew = false;
     touch_frame();
     if (touch_inject()) btn_now = true;
+#endif
+#ifdef __ANDROID__
     if (g_redraw_until > 0.0) {                      /* after Android gave the screen back: draw everything */
         if (t_now() < g_redraw_until) { g_eco_full = true; g_push_all = true; g_last_input = t_now(); }
         else g_redraw_until = 0.0;
@@ -2203,7 +2220,7 @@ static void poll_events(void)
     for (;;) {
         if (g_have_held) { e = g_held; g_have_held = false; }
         else if (!SDL_PollEvent(&e)) break;
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
         if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
             touch_event(&e);
             continue;
@@ -2248,6 +2265,8 @@ static void poll_events(void)
             t_swallow = true;
             continue;
         }
+#endif
+#ifdef __ANDROID__
         if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND) g_in_bg = true;
         if (e.type == SDL_APP_WILLENTERFOREGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) g_in_bg = false;
         if (e.type == SDL_APP_DIDENTERFOREGROUND || e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET ||
@@ -2976,7 +2995,7 @@ bool GfxPageBegin(bool on, float top, Color bg)
     g_pg_on = true;
     g_pg_hide = !g_pg_r_ok;                           /* not measured yet: this frame only measures */
     g_pg_measure = true; g_pg_rnext_ok = false;
-#ifdef __ANDROID__
+#ifdef GFX_TOUCH
     t_pgz_next = g_pg_smax > 0.0f ? (SDL_FRect){ 0.0f, top_px, W, avail } : (SDL_FRect){ 0, 0, 0, 0 };
 #endif
     if (g_pg_hide) g_last_input = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();

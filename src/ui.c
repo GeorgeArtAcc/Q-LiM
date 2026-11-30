@@ -170,7 +170,7 @@ int g_hovered_scene   = -1;
 bool g_drag_active = false;
 static char g_drag_path[512] = {0};
 static Vector2 g_lib_p0;              /* 2.3 touch: where a library file was grabbed */
-#ifdef __ANDROID__
+#ifdef QLIM_FINGERS
 static int g_lib_dir_pending = -1;    /* 2.3 touch: the folder pressed in the library */
 #endif
 static char g_drag_name[256] = {0};
@@ -1138,7 +1138,7 @@ static void draw_library(FileBrowser *fb, float x, float y, float w, float h)
                 else snprintf(g_drag_name, sizeof(g_drag_name), "%s", e->name);
             } else {
                 libsel_clear();
-#ifdef __ANDROID__
+#ifdef QLIM_FINGERS
                 g_lib_dir_pending = idx;                /* 2.3 touch: opened when the finger lifts (a slide scrolls) */
                 g_lib_p0 = GetMousePosition();
 #else
@@ -2983,7 +2983,7 @@ static void ui_draw_world(Session *s)
         was_learn = g_midi_learn_mode;
     }
 
-#ifdef __ANDROID__
+#ifdef QLIM_FINGERS
     /* 2.3 touch: a finger slid across the clips or the library scrolls them (like any phone list). To MOVE a clip
      * or drag a file, hold it still for a moment (0.4 s) and then slide. */
     {
@@ -3814,7 +3814,7 @@ static void ui_draw_world(Session *s)
         Rectangle rb_rect = { wave_x, rb_y, wave_w, RESIZE_BAR_H };
         if (wave_full) rb_rect.width = 0.0f;           /* 2.3: no handle on the Wave tab */
 
-#ifdef __ANDROID__
+#ifdef QLIM_FINGERS
         Rectangle rb_hit = { rb_rect.x, rb_rect.y - 12, rb_rect.width, rb_rect.height + 14 };   /* 2.3: a finger is wide */
 #else
         Rectangle rb_hit = rb_rect;
