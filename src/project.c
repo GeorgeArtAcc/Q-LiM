@@ -18,6 +18,9 @@ static void write_b64_lines(FILE *f, const char *key, const void *data, size_t l
 #ifdef __ANDROID__
 #include "android/dialogs_android.h"   /* 2.3: Android's own Open / Save windows */
 #endif
+#ifdef QLIM_UBUNTU_TOUCH
+#include "dialogs_inapp.h"             /* 2.3: Ubuntu Touch: Q-LiM's own windows (no zenity there) */
+#endif
 
 // ============ Directories ============
 
@@ -1188,7 +1191,7 @@ static int read_first_line(const char *path, char *out, size_t out_size)
 int project_ask_name(char *out_name, size_t size)
 {
     if (!out_name || size == 0) return 1;
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     {
         char def[256] = "Untitled";
         const char *cur = project_get_current_path();
@@ -1257,7 +1260,7 @@ int project_ask_save_path(char *out_path, size_t size)
 
     char base_dir[512];
     dialog_dir(base_dir, sizeof(base_dir));
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     {
         char start[1100];
         snprintf(start, sizeof start, "%s/Untitled.limproject", base_dir);
@@ -1322,7 +1325,7 @@ int project_ask_export_path(const char *start_dir, const char *def_name, const c
     char pat[32], filt[96];
     snprintf(pat, sizeof pat, "*.%s", ext);
     snprintf(filt, sizeof filt, "%s (*.%s)", fmt_name ? fmt_name : ext, ext);
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     {
         char start[1400];
         snprintf(start, sizeof start, "%s/%s.%s", dir, name, ext);
@@ -1359,7 +1362,7 @@ int project_ask_open_path(char *out_path, size_t size)
 
     char base_dir[512];
     dialog_dir(base_dir, sizeof(base_dir));
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     return qw_dlg_open_file("Q-LiM - Open Project", base_dir, "Q-LiM projects (*.limproject)", "*.limproject",
                             out_path, (int)size);
 #endif
@@ -1396,7 +1399,7 @@ int project_ask_directory(char *out_path, size_t size)
 
     char base_dir[512];
     dialog_dir(base_dir, sizeof(base_dir));
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     return qw_dlg_folder("Q-LiM - Collect: choose WHERE to create the project folder", base_dir, out_path, (int)size);
 #endif
     char qdir[1100];
@@ -1433,7 +1436,7 @@ int project_ask_folder(const char *title, const char *start, char *out_path, siz
     struct stat st;
     if (start && start[0] && stat(start, &st) == 0 && S_ISDIR(st.st_mode)) snprintf(base_dir, sizeof base_dir, "%s", start);
     else dialog_dir(base_dir, sizeof base_dir);
-#if defined(_WIN32) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(QLIM_UBUNTU_TOUCH)
     return qw_dlg_folder(title, base_dir, out_path, (int)size);
 #else
     char qdir[1100], qt[400], tmp_file[256], cmd[2048];

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
 # 2.3 Ubuntu Touch: starts Q-LiM from the .click - its own libraries, Wayland (Lomiri/Mir), the sound through
-# PulseAudio (ALSA's pulse plugin, shipped in the package), the log in ~/.cache/qlim.georgeartacc/qlim.log.
+# PulseAudio (ALSA's pulse plugin, shipped in the package), the log in ~/Documents/qlim-log.txt (Beta).
 APP=$(dirname "$(readlink -f "$0")")
 export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
@@ -22,4 +22,9 @@ ctl.pulse { type pulse }
 CONF
 export ALSA_CONFIG_PATH="$C/asound.conf"
 cd "$HOME" 2>/dev/null
-exec "$APP/qlim" "$@" > "$C/qlim.log" 2>&1
+# 2.3 test help: what the tablet has for MIDI (a file the Files app can show and send)
+mkdir -p "$HOME/Documents" 2>/dev/null
+{ echo "== /dev/snd"; ls -l /dev/snd; echo "== cards"; cat /proc/asound/cards; echo "== seq clients";
+  cat /proc/asound/seq/clients; echo "== midi"; ls /proc/asound/card*/midi* 2>&1; echo "== groups"; id; } \
+  > "$HOME/Documents/qlim-midi-check.txt" 2>&1
+exec "$APP/qlim" "$@" > "$HOME/Documents/qlim-log.txt" 2>&1   # (Beta: in Documents, easy to send)

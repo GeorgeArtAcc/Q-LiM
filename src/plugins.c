@@ -1,6 +1,9 @@
 /* Q-LiM - Copyright (c) 2026 Georgi Stanimirov Ivanov. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Finding and checking the installed plugins - see plugins.h */
 #define _GNU_SOURCE
+#ifdef QLIM_UBUNTU_TOUCH
+#include "dialogs_inapp.h"   /* 2.3: Q-LiM's own folder window */
+#endif
 #include "plugins.h"
 #include "plat.h"
 #include "plughost.h"
@@ -211,7 +214,7 @@ void plugins_loc_reset(int pf)
 
 int plugins_ask_folder(char *out, int sz)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(QLIM_UBUNTU_TOUCH)
     return qw_dlg_folder("Q-LiM - Add a plugin folder", getenv("HOME"), out, sz);
 #else
     char tmp[128];

@@ -194,16 +194,19 @@ float GfxTouchHScroll(void);
 bool GfxTouchPinch(float *scale, float *center_x, float *dx);   /* this frame's pinch: size change, middle, sideways */
 int  GfxTouchFingers(void);
 bool GfxTouchFinger(int i, long long *id, Vector2 *pos, Vector2 *start, bool *fresh);   /* the fingers after the first */
-double GfxTouchHeldStill(void);
+double GfxTouchHeldStill(void);          /* how long the first finger stayed still before it moved (s) */
 float GfxShortSideDp(void);               /* 2.3: the screen's shorter side in dp (a phone < 600) */
 bool  GfxRealMouseSeen(void);             /* 2.3: a real mouse was used (not a finger) */
-bool  GfxBackgroundTick(void);
+bool  GfxBackgroundTick(void);           /* 2.3 Android: in the background -> waits a little, reads events, true */
 /* 2.3 phone: a dialog as a whole page (see sdlgfx.c); a computer calls it with on = false (= GfxUnzoomBegin) */
 bool  GfxPageBegin(bool on, float top, Color bg);
 void  GfxPageEnd(void);
 float GfxPageScrollFrac(void);          /* how far the page is scrolled 0..1, -1 = it does not scroll */
 void  GfxPressKey(int key);             /* 2.3: the key counts as pressed in the next frame (a Back button = Esc) */
-bool  GfxDialogShown(void);               /* 2.3: a dialog (with its dimmed backdrop) is on screen */            /* 2.3 Android: in the background -> waits a little, reads events, true */           /* how long the first finger stayed still before it moved (s) */
+void  GfxModalBegin(void);              /* 2.3: Q-LiM's own waiting window (Ubuntu Touch file windows) */
+void  GfxModalEnd(void);
+void  GfxTextInputKick(int x, int y, int w, int h);   /* 2.3: ask for the on-screen keyboard again */
+bool  GfxDialogShown(void);               /* 2.3: a dialog (with its dimmed backdrop) is on screen */
 static inline bool GfxPointIn(Vector2 p, Rectangle r)   /* a plain test (never a hover in Eco) */
 {
     return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;

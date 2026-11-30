@@ -2668,8 +2668,10 @@ void GfxDialogBackdrop(int dim_alpha)
     }
 }
 
+static bool g_in_frame;                   /* 2.3: between BeginDrawing and EndDrawing (GfxModalBegin) */
 void BeginDrawing(void)
 {
+    g_in_frame = true;
     /* if there was no dialog in the previous frame, the capture is stale */
     if (g_bd_prev_calls == 0 && g_bd_calls == 0) bd_free();
     g_bd_prev_calls = g_bd_calls;
@@ -2962,6 +2964,36 @@ float GfxGetZoom(void) { return g_zoom; }
 void GfxUnzoomBegin(void) { if (g_unzoom++ == 0) { g_saved_scale = g_scale; g_scale = g_base_scale; } }
 void GfxUnzoomEnd(void) { if (g_unzoom > 0 && --g_unzoom == 0) g_scale = g_saved_scale; }
 
+/* 2.3: a window that Q-LiM draws itself and waits for (the Ubuntu Touch file windows - zenity is not there), called
+ * from the middle of a frame like zenity was: the frame so far is shown, the window gets its own frames (normal size,
+ * no page, the mouse free), then the interrupted frame starts again with everything as it was. */
+static struct { bool frame, pg, shield; int unzoom; float scale, saved; } g_modal;
+void GfxModalBegin(void)
+{
+    g_modal.frame = g_in_frame;
+    g_modal.pg = g_pg_on; g_modal.shield = g_mouse_shield; g_modal.unzoom = g_unzoom;
+    g_modal.scale = g_scale; g_modal.saved = g_saved_scale;
+    g_pg_on = false; g_mouse_shield = false;
+    if (g_unzoom > 0) { g_unzoom = 0; g_scale = g_saved_scale; }
+    if (g_modal.frame) EndDrawing();
+}
+/* 2.3: a text field was tapped - ask the system again for its on-screen keyboard (touch systems show it on
+ * a new text-input start) */
+void GfxTextInputKick(int x, int y, int w, int h)
+{
+    SDL_Rect r = { (int)((float)x * g_scale), (int)((float)y * g_scale), (int)((float)w * g_scale), (int)((float)h * g_scale) };
+    SDL_StopTextInput();
+    SDL_SetTextInputRect(&r);
+    SDL_StartTextInput();
+}
+void GfxModalEnd(void)
+{
+    if (g_modal.frame) BeginDrawing();
+    g_pg_on = g_modal.pg; g_mouse_shield = g_modal.shield; g_unzoom = g_modal.unzoom;
+    if (g_unzoom > 0) { g_saved_scale = g_modal.saved; g_scale = g_modal.scale; }
+    g_eco_full = true; g_push_all = true;
+}
+
 /* 2.3 phone: a dialog as a whole page under a header `top` units high: as wide as the screen (bigger for the finger),
  * from the top, scrolled with one finger (or the wheel) when it is taller than the screen. on = false: only the
  * normal size (GfxUnzoomBegin), as on a computer. */
@@ -3080,6 +3112,7 @@ static void eco_hover_draw(void)
 
 void EndDrawing(void)
 {
+    g_in_frame = false;
     eco_hover_draw();                                  /* 1.3.11 */
     if (g_rec) eco_present();                          /* 1.3.8 */
     else if (g_off) soft_present();
