@@ -1426,6 +1426,7 @@ int main(int argc, char **argv)
             case FILE_MENU_SAVE_AS:          do_save_as(session); break;
             case FILE_MENU_COLLECT_AND_SAVE: do_collect(session); break;
             case FILE_MENU_LOAD:             request_action(session, PENDING_OPEN); break;
+            case FILE_MENU_EXIT:             request_action(session, PENDING_QUIT); break;   /* 2.3 touch: Exit */
             default: break;
             }
         }
@@ -1650,5 +1651,8 @@ int main(int argc, char **argv)
     session_free(session);
     free(session);
     CloseWindow();
+#ifdef __ANDROID__
+    exit(0);   /* 2.3: File > Exit - the whole app ends (else Android keeps the process and its old state) */
+#endif
     return 0;
 }

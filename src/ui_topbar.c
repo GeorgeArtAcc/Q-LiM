@@ -379,6 +379,10 @@ void draw_file_dropdown(int screen_w, int screen_h)
         "Collect All & Save",
         NULL,
         "Load...",
+#ifdef QLIM_FINGERS
+        NULL,
+        "Exit",                          /* 2.3: no window close button on a tablet */
+#endif
     };
     const char *shortcuts[] = {
         "Ctrl+N",
@@ -387,6 +391,10 @@ void draw_file_dropdown(int screen_w, int screen_h)
         "Ctrl+Shift+E",
         NULL,
         "Ctrl+O",
+#ifdef QLIM_FINGERS
+        NULL,
+        NULL,
+#endif
     };
     FileMenuAction actions[] = {
         FILE_MENU_NEW,
@@ -395,8 +403,12 @@ void draw_file_dropdown(int screen_w, int screen_h)
         FILE_MENU_COLLECT_AND_SAVE,
         FILE_MENU_NONE,
         FILE_MENU_LOAD,
+#ifdef QLIM_FINGERS
+        FILE_MENU_NONE,
+        FILE_MENU_EXIT,
+#endif
     };
-    int n_items = 6;                     /* 2.0: Launches at a Time -> Play, Separation -> Edit */
+    int n_items = (int)(sizeof actions / sizeof actions[0]);   /* 2.0: Launches at a Time -> Play, Separation -> Edit */
 
     int menu_h = pad * 2;
     for (int i = 0; i < n_items; ++i) {
@@ -1217,6 +1229,7 @@ static int pm_items(int g, const char **lab, const char **hint, int *act)
         PM("Save", NULL, 100 + FILE_MENU_SAVE);
         PM("Save As...", NULL, 100 + FILE_MENU_SAVE_AS);
         PM("Collect All & Save", "copies every file into the project folder", 100 + FILE_MENU_COLLECT_AND_SAVE);
+        PM("Exit", "asks to save first", 100 + FILE_MENU_EXIT);
         break;
     case PM_EDIT:
         PM("Undo", NULL, 1);

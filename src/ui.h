@@ -144,6 +144,7 @@ typedef enum {
     FILE_MENU_LOAD,
     FILE_MENU_SEPARATION,       /* 1.4.15: handled directly in ui.c */
     FILE_MENU_SCHEDULE,         /* 1.4.17: handled directly in ui.c */
+    FILE_MENU_EXIT,             /* 2.3: touch systems (Android, Ubuntu Touch) - asks to save, then quits */
 } FileMenuAction;
 
 bool ui_take_file_action(FileMenuAction *out);

@@ -37,6 +37,20 @@ if command -v qmlscene >/dev/null 2>&1; then
     qmlscene "$APP/qlim-open.qml" 2>&1 | while IFS= read -r line; do
         case "$line" in
             *QLIM_OPEN:*) p="${line#*QLIM_OPEN:}"
+                          # the Content Hub gives only a copy (deleted soon): the same file in the home folder
+                          # is the real one (its sounds, Save in place); else a lasting copy in Documents/Q-LiM
+                          n=$(basename "$p"); real=""
+                          for f in $(find "$HOME" -xdev \( -path "$HOME/.cache" -o -path "$HOME/.local" \
+                                     -o -path "$HOME/.config" \) -prune -o -type f -name "*.limproject" -print 2>/dev/null \
+                                     | tr ' ' '\001'); do
+                              f=$(printf '%s' "$f" | tr '\001' ' ')
+                              [ "$(basename "$f")" = "$n" ] && cmp -s "$f" "$p" && { real="$f"; break; }
+                          done
+                          if [ -z "$real" ]; then
+                              mkdir -p "$HOME/Documents/Q-LiM" && cp -f "$p" "$HOME/Documents/Q-LiM/$n" &&
+                                  real="$HOME/Documents/Q-LiM/$n"
+                          fi
+                          [ -n "$real" ] && p="$real"
                           printf '%s\n' "$p" > "$HOME/.config/qlim/open_request.tmp" &&
                           mv -f "$HOME/.config/qlim/open_request.tmp" "$HOME/.config/qlim/open_request"
                           echo "open-with: $p" >> "$C/open-with.log" ;;

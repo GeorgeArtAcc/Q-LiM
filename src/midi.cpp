@@ -24,6 +24,7 @@
 #  include <RtMidi.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 extern "C" {
@@ -37,6 +38,16 @@ void GfxWakeDone(void);
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+/* 2.3: systems without the ALSA sequencer (Ubuntu Touch tablets: no /dev/snd/seq) - read the raw MIDI devices
+ * /dev/snd/midiC<card>D<dev> directly. Used only when RtMidi cannot start (an ordinary Linux never gets here). */
+#define QLIM_RAWMIDI 1
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <thread>
+#include <unistd.h>
+#endif
 #include <vector>
 
 namespace {
@@ -54,12 +65,19 @@ std::atomic<unsigned> g_head(0);          // written by the RtMidi thread
 std::atomic<unsigned> g_tail(0);          // read by the main thread
 
 RtMidiIn   *g_in = nullptr;               // only for listing the ports (never opened)
+bool        g_raw = false;                // 2.3: no sequencer - the raw devices (QLIM_RAWMIDI)
+bool ready() { return g_in != nullptr || g_raw; }
 bool        g_learn = false;
 
 // 1.4.6: every open input. The RtMidi threads of the inputs write the queues one at a time (g_push_lock): the
 // queues have one writer each. Uses can change while it plays -> atomic.
 struct Port {
     RtMidiIn        *in = nullptr;
+#ifdef QLIM_RAWMIDI
+    int              fd = -1;                 // 2.3: a raw MIDI device (instead of in)
+    std::thread      th;
+    std::atomic<bool> stop{ false };
+#endif
     std::string      name;                    // the full name when it was opened
     std::string      base;                    // the device (without the numbers the system adds)
     std::atomic<int> uses{ MIDI_USE_PLAY | MIDI_USE_CONTROL };
@@ -162,9 +180,81 @@ std::string base_name(const std::string &full)
     return s;
 }
 
+#ifdef QLIM_RAWMIDI
+/* the raw devices, sorted: "nanoKONTROL Studio MIDI 3:0" (the numbers are card:device - base_name drops them) */
+struct RawDev { std::string name, path; };
+std::vector<RawDev> raw_list()
+{
+    std::vector<RawDev> v;
+    DIR *d = opendir("/dev/snd");
+    if (!d) return v;
+    struct dirent *e;
+    while ((e = readdir(d)) != nullptr) {
+        int c = -1, k = -1;
+        if (std::sscanf(e->d_name, "midiC%dD%d", &c, &k) != 2) continue;
+        char info[128], nm[200] = "";
+        std::snprintf(info, sizeof info, "/proc/asound/card%d/midi%d", c, k);
+        FILE *f = std::fopen(info, "r");
+        if (f) {
+            if (std::fgets(nm, sizeof nm, f)) { size_t n = std::strlen(nm); while (n && (nm[n - 1] == '\n' || nm[n - 1] == ' ')) nm[--n] = 0; }
+            std::fclose(f);
+        }
+        if (!nm[0]) std::snprintf(nm, sizeof nm, "MIDI card %d", c);
+        char full[260];
+        std::snprintf(full, sizeof full, "%s MIDI %d:%d", nm, c, k);
+        v.push_back(RawDev{ full, std::string("/dev/snd/") + e->d_name });
+    }
+    closedir(d);
+    std::sort(v.begin(), v.end(), [](const RawDev &a, const RawDev &b) { return a.path < b.path; });
+    return v;
+}
+
+/* the reading thread: bytes -> whole messages (running status; real-time and sysex bytes are skipped) */
+void raw_reader(Port *p)
+{
+    unsigned char st = 0, d[2]; int nd = 0, need = 0; bool sysex = false;
+    std::vector<unsigned char> msg;
+    while (!p->stop.load()) {
+        struct pollfd pf = { p->fd, POLLIN, 0 };
+        int pr = ::poll(&pf, 1, 200);
+        if (pr < 0) break;
+        if (pr == 0) continue;
+        if (pf.revents & (POLLERR | POLLHUP | POLLNVAL)) break;      // unplugged
+        unsigned char buf[256];
+        ssize_t n = ::read(p->fd, buf, sizeof buf);
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n; ++i) {
+            unsigned char b = buf[i];
+            if (b >= 0xF8) continue;                                 // clock, active sensing ...
+            if (b == 0xF0) { sysex = true; continue; }
+            if (b == 0xF7) { sysex = false; continue; }
+            if (b & 0x80) {
+                sysex = false;
+                if (b >= 0xF0) { st = 0; continue; }                 // other system messages: ignored
+                st = b; nd = 0;
+                unsigned char k = b & 0xF0;
+                need = (k == 0xC0 || k == 0xD0) ? 1 : 2;
+                continue;
+            }
+            if (sysex || !st) continue;
+            d[nd++] = b;
+            if (nd == need) {
+                msg.assign(1, st);
+                for (int j = 0; j < nd; ++j) msg.push_back(d[j]);
+                rt_callback(0.0, &msg, p);
+                nd = 0;                                              // running status: the same status again
+            }
+        }
+    }
+}
+#endif
+
 std::vector<std::string> list_ports()
 {
     std::vector<std::string> v;
+#ifdef QLIM_RAWMIDI
+    if (g_raw) { for (auto &r : raw_list()) v.push_back(r.name); return v; }
+#endif
     if (!g_in) return v;
     try {
         unsigned n = g_in->getPortCount();
@@ -184,6 +274,16 @@ int find_open(const std::string &full)
 void close_one(size_t i)
 {
     Port *p = g_open[i];
+#ifdef QLIM_RAWMIDI
+    if (p->fd >= 0) {
+        p->stop.store(true);
+        if (p->th.joinable()) p->th.join();
+        ::close(p->fd);
+        delete p;
+        g_open.erase(g_open.begin() + (long)i);
+        return;
+    }
+#endif
 #ifdef __ANDROID__
     /* 2.3: RtMidi's Android part never marks a port as open - close it always, or its reading thread would keep
      * running on a deleted object (a crash when a controller is unplugged) */
@@ -205,6 +305,25 @@ int open_full(int index, const std::string &full, int uses)
     p->base = base_name(full);
     p->tag = midi_tag_of(p->base.c_str());
     p->uses.store(uses ? uses : (MIDI_USE_PLAY | MIDI_USE_CONTROL));
+#ifdef QLIM_RAWMIDI
+    if (g_raw) {
+        std::vector<RawDev> rl = raw_list();
+        std::string path;
+        for (auto &r : rl) if (r.name == full) path = r.path;
+        p->fd = path.empty() ? -1 : ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (p->fd < 0) {
+            std::fprintf(stderr, "MIDI open failed (%s): cannot open %s\n", full.c_str(), path.c_str());
+            delete p;
+            return 1;
+        }
+        p->th = std::thread(raw_reader, p);
+        g_open.push_back(p);
+        for (size_t k = 0; k < g_missing.size(); ++k)
+            if (g_missing[k].base == p->base) { g_missing.erase(g_missing.begin() + (long)k); break; }
+        std::printf(">>> MIDI: opened [%d] %s (raw %s)\n", index, full.c_str(), path.c_str());
+        return 0;
+    }
+#endif
     try {
         p->in = new RtMidiIn(RtMidi::UNSPECIFIED, "Q-LiM");
         p->in->ignoreTypes(true, true, true);       // no sysex, timing clock, active sensing
@@ -254,14 +373,23 @@ extern "C" {
 
 int midi_init(void)
 {
-    if (g_in) return 0;
+    if (ready()) return 0;
+#ifdef QLIM_RAWMIDI
+    if (std::getenv("QLIM_MIDI_RAW")) { g_raw = true; return 0; }   // tests: the raw devices even with a sequencer
+#endif
     try {
         g_in = new RtMidiIn(RtMidi::UNSPECIFIED, "Q-LiM ports");
     } catch (RtMidiError &e) {
         std::fprintf(stderr, "MIDI init failed: %s\n", e.getMessage().c_str());
         delete g_in;
         g_in = nullptr;
+#ifdef QLIM_RAWMIDI
+        g_raw = true;                               // 2.3: no sequencer -> the raw devices
+        std::printf(">>> MIDI: no ALSA sequencer here - using the raw MIDI devices (/dev/snd/midi*)\n");
+        return 0;
+#else
         return 1;
+#endif
     }
     return 0;
 }
@@ -271,10 +399,12 @@ void midi_shutdown(void)
     while (!g_open.empty()) close_one(g_open.size() - 1);
     delete g_in;
     g_in = nullptr;
+    g_raw = false;
 }
 
 int midi_get_port_count(void)
 {
+    if (g_raw) return (int)list_ports().size();
     if (!g_in) return 0;
     try { return (int)g_in->getPortCount(); } catch (RtMidiError &) { return 0; }
 }
@@ -282,6 +412,12 @@ int midi_get_port_count(void)
 const char *midi_get_port_name(int index)
 {
     static std::string name;
+    if (g_raw) {
+        std::vector<std::string> v = list_ports();
+        if (index < 0 || index >= (int)v.size()) return "?";
+        name = v[(size_t)index];
+        return name.c_str();
+    }
     if (!g_in || index < 0) return "?";
     try {
         if (index >= (int)g_in->getPortCount()) return "?";
@@ -292,6 +428,11 @@ const char *midi_get_port_name(int index)
 
 int midi_open_port(int index)
 {
+    if (g_raw) {
+        std::vector<std::string> v = list_ports();
+        if (index < 0 || index >= (int)v.size()) return 1;
+        return open_full(index, v[(size_t)index], MIDI_USE_PLAY | MIDI_USE_CONTROL);
+    }
     if (!g_in || index < 0) return 1;
     std::string full;
     try {
@@ -303,7 +444,7 @@ int midi_open_port(int index)
 
 int midi_open_port_by_name(const char *name)
 {
-    if (!g_in || !name || !*name) return 1;
+    if (!ready() || !name || !*name) return 1;
     std::vector<std::string> ports = list_ports();
     std::string want = base_name(name);
     for (size_t i = 0; i < ports.size(); ++i)                       // the same device
@@ -364,7 +505,7 @@ void        midi_forget_missing(int i)
 
 void midi_refresh(void)
 {
-    if (!g_in) midi_init();
+    if (!ready()) midi_init();
     if (reconcile()) midi_save_config();
 }
 
@@ -442,7 +583,7 @@ void midi_poll(void)
     /* 1.4.6: every 2 s look whether a remembered device was plugged in or an open one was pulled out */
     unsigned now = (unsigned)std::chrono::duration_cast<std::chrono::milliseconds>(
                        std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (g_in && now - g_last_check >= 2000) {
+    if (ready() && now - g_last_check >= 2000) {
         g_last_check = now;
         if (!g_missing.empty() || !g_open.empty()) reconcile();
     }

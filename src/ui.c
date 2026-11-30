@@ -2152,19 +2152,24 @@ int draw_dropdown_list(int id,
 
     static int scroll_offset = 0;
     static int last_id = -1;
-    if (last_id != id) {
-        scroll_offset = 0;
-        last_id = id;
-    }
+    static double last_open = -1.0;
 
     int visible_items = (list_h - pad * 2) / item_h;
     if (visible_items < 1) visible_items = 1;
 
-    if (current >= 0) {
-        if (current < scroll_offset) scroll_offset = current;
-        if (current >= scroll_offset + visible_items)
-            scroll_offset = current - visible_items + 1;
+    /* 2.3: the chosen item is brought into view only when the list opens - before, it was every frame, so the
+     * wheel (and a finger) could not scroll away from it: the list "stuck" */
+    if (last_id != id || last_open != g_dd.open_time) {
+        last_id = id; last_open = g_dd.open_time;
+        scroll_offset = 0;
+        if (current >= 0) {
+            if (current < scroll_offset) scroll_offset = current;
+            if (current >= scroll_offset + visible_items)
+                scroll_offset = current - visible_items + 1;
+        }
     }
+    if (scroll_offset > count - visible_items) scroll_offset = count - visible_items;
+    if (scroll_offset < 0) scroll_offset = 0;
 
     if (count > visible_items) GfxTouchScrollZone((Rectangle){ x, y, w, (float)list_h }, (float)item_h, true);   /* 2.3: a finger slide scrolls */
     if (inside) {
@@ -3107,11 +3112,15 @@ static void ui_draw_world(Session *s)
     if (wave_full) wave_h = grid_bottom - grid_top;
     else if (want_wave >= WAVEFORM_MIN_H) {
         wave_h = want_wave;
-        grid_bottom -= wave_h + RESIZE_BAR_H + GAP;
-        if (grid_bottom < grid_top + 100) {
-            wave_h = 0;
-            grid_bottom = screen_h - BOTTOM_BAR_H - GAP;
-        }
+        /* 2.3: too tall for the window (a big zoom, a small screen) -> as tall as fits. Before, the waveform was
+         * hidden and with it its handle: it could not be made smaller again until a restart */
+        float grid_min = CLIP_HEADER_H + CLIP_TOP_GAP + 16.0f + 60.0f +       /* the names, 2 rows, the faders */
+                         (g_footer_hidden ? 0.0f : (float)FOOTER_MIN + (g_fx_open ? (float)FX_STRIP_H : 0.0f));
+        if (grid_min < 100.0f) grid_min = 100.0f;
+        float fit = grid_bottom - (grid_top + grid_min) - RESIZE_BAR_H - GAP;
+        if (wave_h > fit) wave_h = fit;
+        if (wave_h >= WAVEFORM_MIN_H) grid_bottom -= wave_h + RESIZE_BAR_H + GAP;
+        else wave_h = 0;
     }
 
     {   /* the master must not eat the grid */
@@ -3840,6 +3849,7 @@ static void ui_draw_world(Session *s)
             float new_h = screen_h - BOTTOM_BAR_H - GAP - mouse.y;
             if (new_h < WAVEFORM_MIN_H) new_h = 0;
             else if (new_h > WAVEFORM_MAX_H) new_h = WAVEFORM_MAX_H;
+            if (new_h > wave_h && wave_h < want_wave) new_h = wave_h;   /* 2.3: not taller than fits */
             g_waveform_h = new_h;
         }
 
