@@ -26,6 +26,7 @@ chmod 755 $R/qlim-ut.sh
 # the ALSA -> PulseAudio plugin
 MA=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo aarch64-linux-gnu)
 cp /usr/lib/$MA/alsa-lib/libasound_module_pcm_pulse.so /usr/lib/$MA/alsa-lib/libasound_module_ctl_pulse.so $R/lib/alsa-lib/
+cp /usr/lib/$MA/alsa-lib/libasound_module_conf_pulse.so $R/lib/alsa-lib/ 2>/dev/null || true   # (2.3: no "cannot open" line in the log)
 mkdir -p $R/share/alsa; cp -r /usr/share/alsa/* $R/share/alsa/ 2>/dev/null || true
 # 2.3: pactl (lists the PulseAudio outputs for qlim-ut.sh), in case the phone has none
 mkdir -p $R/bin; cp /usr/bin/pactl $R/bin/ 2>/dev/null || true

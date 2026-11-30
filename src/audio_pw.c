@@ -1164,6 +1164,9 @@ void pwb_forget_availability(void) { g_avail = -1; }
 
 bool pwb_available(void)
 {
+#ifdef QLIM_UBUNTU_TOUCH
+    return false;          /* 2.3: Ubuntu Touch has PulseAudio, no PipeWire - do not try (and fill the log) */
+#endif
     double t = (double)now_ns() * 1e-9;
     if (g_avail >= 0 && t - g_avail_t < 5.0) return g_avail == 1;
     if (g_connected && !atomic_load(&C.core_dead)) { g_avail = 1; g_avail_t = t; return true; }

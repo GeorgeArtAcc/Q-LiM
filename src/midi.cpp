@@ -376,6 +376,11 @@ int midi_init(void)
     if (ready()) return 0;
 #ifdef QLIM_RAWMIDI
     if (std::getenv("QLIM_MIDI_RAW")) { g_raw = true; return 0; }   // tests: the raw devices even with a sequencer
+    if (::access("/dev/snd", F_OK) == 0 && ::access("/dev/snd/seq", F_OK) != 0) {
+        g_raw = true;                               // no sequencer at all: straight to the raw devices (no red errors)
+        std::printf(">>> MIDI: no ALSA sequencer here - using the raw MIDI devices (/dev/snd/midi*)\n");
+        return 0;
+    }
 #endif
     try {
         g_in = new RtMidiIn(RtMidi::UNSPECIFIED, "Q-LiM ports");
