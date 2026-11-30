@@ -9,6 +9,8 @@
 # system's own base (C library, graphics through the phone's drivers, Wayland, PulseAudio).
 set -e
 VER=$(sed -n 's/^#define QLIM_VERSION *"\(.*\)"/\1/p' src/version.h)
+# 2.3: every GitHub build gets a higher number (2.2.6.31 ...) - the tablet installs it over the old one
+[ -n "$GITHUB_RUN_NUMBER" ] && VER="$VER.$GITHUB_RUN_NUMBER"
 J=$(nproc 2>/dev/null || echo 2)
 make -f Makefile.linux -j"$J" qlim QLIM_EXTRA_CFLAGS=-DQLIM_UBUNTU_TOUCH
 cc -std=c11 -O2 -Wall -Ithird_party/onnxruntime/include $(pkg-config --cflags sndfile) src/sep/qlim_separate.c \

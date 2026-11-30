@@ -921,6 +921,7 @@ int audio_init(Session *session, const AudioConfig *config)
     for (int i = 0; i < Pa_GetDeviceCount(); ++i) {
         const PaDeviceInfo *di = Pa_GetDeviceInfo(i);
         if (!di || di->maxOutputChannels <= 0) continue;
+        if (dev_hidden(di)) continue;                 /* 2.3 Ubuntu Touch: the tablet's chip parts (not usable) */
         const PaHostApiInfo *ha = Pa_GetHostApiInfo(di->hostApi);
         printf("      [%d] %-6s %-40s outputs: reported %d, used %d%s\n", i, ha ? ha->name : "?", di->name,
                di->maxOutputChannels, usable_channels(di), is_virtual_device(di) ? "  (virtual device -> stereo only)" : "");
