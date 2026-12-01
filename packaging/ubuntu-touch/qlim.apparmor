@@ -1,5 +1,25 @@
 {
-    "template": "unconfined",
-    "policy_groups": [],
+    "policy_groups": [
+        "audio",
+        "microphone",
+        "content_exchange",
+        "content_exchange_source",
+        "music_files",
+        "document_files"
+    ],
+    "read_path": [
+        "/dev/snd/",
+        "/proc/asound/",
+        "/sys/class/sound/",
+        "/sys/devices/",
+        "/run/udev/data/",
+        "/media/phablet/"
+    ],
+    "write_path": [
+        "/dev/snd/",
+        "@{HOME}/qlim/",
+        "@{HOME}/.config/qlim/",
+        "@{HOME}/Downloads/"
+    ],
     "policy_version": 2404.2
 }

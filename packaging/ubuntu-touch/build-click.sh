@@ -30,8 +30,6 @@ MA=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo aarch64-linux-gn
 cp /usr/lib/$MA/alsa-lib/libasound_module_pcm_pulse.so /usr/lib/$MA/alsa-lib/libasound_module_ctl_pulse.so $R/lib/alsa-lib/
 cp /usr/lib/$MA/alsa-lib/libasound_module_conf_pulse.so $R/lib/alsa-lib/ 2>/dev/null || true   # (2.3: no "cannot open" line in the log)
 mkdir -p $R/share/alsa; cp -r /usr/share/alsa/* $R/share/alsa/ 2>/dev/null || true
-# 2.3: pactl (lists the PulseAudio outputs for qlim-ut.sh), in case the phone has none
-mkdir -p $R/bin; cp /usr/bin/pactl $R/bin/ 2>/dev/null || true
 # the libraries: everything that ldd finds, except the base the phone has (and must be its own: the graphics driver)
 SKIP='^(ld-linux|libc\.|libm\.|libdl\.|librt\.|libpthread\.|libgcc_s|libstdc\+\+|libEGL|libGLES|libGL\.|libGLX|libGLdispatch|libOpenGL|libhybris|libwayland-|libxkbcommon|libpulse|libdbus|libsystemd|libudev|libdrm|libgbm|libasound\.)'
 # 2.3: plugins are NOT in the Q-LiM package (they will be separate OpenStore packages). build_dpf is kept for those:
@@ -51,7 +49,7 @@ if [ -n "$QLIM_UT_PLUGINS" ]; then
     build_dpf https://github.com/michaelwillis/dragonfly-reverb dragonfly
     echo "plugins in the package:"; ls $R/plugins/clap $R/plugins/vst3
 fi
-for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so $R/bin/* $R/plugins/clap/*.clap $(find $R/plugins/vst3 -name '*.so' 2>/dev/null); do
+for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so $R/plugins/clap/*.clap $(find $R/plugins/vst3 -name '*.so' 2>/dev/null); do
     ldd "$bin" | awk '/=> \//{print $3}'
 done | sort -u | while read -r lib; do
     n=$(basename "$lib")

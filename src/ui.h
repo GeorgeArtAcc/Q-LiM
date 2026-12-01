@@ -206,7 +206,6 @@ bool ui_take_quit_choice(QuitChoice *out);
 
 void ui_open_audio_settings(void);
 bool ui_take_audio_refresh(void);   // true = "Refresh" was clicked in Audio Settings
-bool ui_take_sound_reset(void);     // 2.3 Ubuntu Touch: "Reset Sound" was clicked (restart the system's sound too)
 #ifdef _WIN32
 int  ui_take_asio_panel(void);        /* Windows: "ASIO Panel" pressed -> the device index, otherwise -1 */
 #endif

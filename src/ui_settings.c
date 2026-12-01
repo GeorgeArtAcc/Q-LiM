@@ -109,8 +109,6 @@ void ui_open_audio_settings(void)
 static int g_asio_panel_dev = -1;
 int ui_take_asio_panel(void) { int d = g_asio_panel_dev; g_asio_panel_dev = -1; return d; }
 #endif
-static bool g_sound_reset_flag;
-bool ui_take_sound_reset(void) { bool r = g_sound_reset_flag; g_sound_reset_flag = false; return r; }
 bool ui_take_audio_refresh(void)
 {
     bool r = g_audio_dlg_refresh_flag;
@@ -232,9 +230,6 @@ void draw_audio_settings_dialog(int screen_w, int screen_h)
 #endif
     int dlg_w = left_w + 24 + (2 * 120 + 30);            /* ... a gap, Apply, Cancel */
     if (dlg_w < 640) dlg_w = 640;
-#ifdef QLIM_UBUNTU_TOUCH
-    if (dlg_w < 750) dlg_w = 750;                         /* 2.3: + the Reset Sound button */
-#endif
     if (dlg_w > screen_w - 16) dlg_w = screen_w - 16;
     const int dlg_h = 503;
     const int dlg_x = (screen_w - dlg_w) / 2;
@@ -498,21 +493,6 @@ void draw_audio_settings_dialog(int screen_w, int screen_h)
             ui_text("ASIO Panel", (int)(ar.x + (ar.width - aw) / 2), (int)(ar.y + (btn_h - 16) / 2), 16, g_theme.text);
             if (ah && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && g_dd.open_dropdown_id == -1)
                 g_asio_panel_dev = g_audio_dlg_config.device_index;
-            lost_x += 140;
-        }
-#endif
-#ifdef QLIM_UBUNTU_TOUCH
-        {   /* 2.3: the tablet's sound can lock up (no sound anywhere) - restart it from here */
-            Rectangle ar = { refresh_r.x + btn_w + 10, btn_y, 130, btn_h };
-            bool ah = CheckCollisionPointRec(mouse, ar);
-            DrawRectangleRec(ar, ah ? g_theme.panel_bg : g_theme.panel_bg2);
-            DrawRectangleLinesEx(ar, 1, g_theme.text_dim);
-            int aw = ui_text_w("Reset Sound", 16);
-            ui_text("Reset Sound", (int)(ar.x + (ar.width - aw) / 2), (int)(ar.y + (btn_h - 16) / 2), 16, g_theme.text);
-            if (ah && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && g_dd.open_dropdown_id == -1) {
-                g_sound_reset_flag = true;
-                g_audio_dlg_refresh_flag = true;
-            }
             lost_x += 140;
         }
 #endif
