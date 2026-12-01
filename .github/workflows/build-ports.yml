@@ -97,7 +97,7 @@ jobs:
       - name: Build + .deb
         run: |
           mkdir -p logs
-          sh packaging/build-deb-native.sh 1 arm 2>&1 | tee logs/build.txt
+          sh packaging/build-deb-native.sh 10 2>&1 | tee logs/build.txt
           ls build-deb/*.deb
       - name: Starts?
         run: (./qlim --version 2>&1 || true) | tee logs/version.txt
@@ -127,7 +127,7 @@ jobs:
           docker run --rm --platform linux/arm/v7 -v "$PWD":/src -w /src debian:bookworm sh -c '
             apt-get update && apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev \
               portaudio19-dev libsndfile1-dev librtmidi-dev libx11-dev dpkg-dev &&
-            sh packaging/build-deb-native.sh 1 arm' 2>&1 | tee logs/build.txt
+            sh packaging/build-deb-native.sh 10' 2>&1 | tee logs/build.txt
           ls build-deb/*.deb
       - uses: actions/upload-artifact@v5
         if: always()
