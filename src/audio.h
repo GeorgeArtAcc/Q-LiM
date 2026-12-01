@@ -75,6 +75,10 @@ const char *audio_get_device_name(int host_api_index,
                                   int device_local_index,
                                   int *out_global_index);
 
+// 2.3: the driver's and the device's names for a global device number (the numbers can change when the audio is
+// started again - Apply finds the device by these names). false = unknown number.
+bool audio_device_names(int global_device_index, char *api, int api_size, char *dev, int dev_size);
+
 // Returns the REAL number of output channels of a device (virtual ALSA devices = 2; max MAX_HW_OUT).
 int audio_get_device_max_channels(int global_device_index);
 

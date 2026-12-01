@@ -1365,6 +1365,17 @@ const char *audio_get_device_name(int host_api_index,
     return "?";
 }
 
+bool audio_device_names(int g, char *api, int an, char *dev, int dn)
+{
+    if (g < 0 || g >= Pa_GetDeviceCount()) return false;
+    const PaDeviceInfo *di = Pa_GetDeviceInfo(g);
+    const PaHostApiInfo *h = di ? Pa_GetHostApiInfo(di->hostApi) : NULL;
+    if (!di || !h) return false;
+    snprintf(api, (size_t)an, "%s", h->name);
+    snprintf(dev, (size_t)dn, "%s", di->name);
+    return true;
+}
+
 int audio_get_device_max_channels(int global_device_index)
 {
     if (global_device_index < 0) return 0;

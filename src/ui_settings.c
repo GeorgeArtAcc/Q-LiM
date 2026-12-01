@@ -597,6 +597,10 @@ void draw_audio_settings_dialog(int screen_w, int screen_h)
                                                                                  : AUDIO_BACKEND_PORTAUDIO;
                 /* with PipeWire the first entry is the system "default" */
                 g_audio_dlg_config.device_index = g_audio_dlg_config.backend == AUDIO_BACKEND_PIPEWIRE ? AUDIO_PW_DEV_BASE : -1;
+                g_audio_dlg_config.dev_name[0] = 0;        /* 2.3: the old device's name must not win on Apply */
+                if (new_api < 0) g_audio_dlg_config.api_name[0] = 0;
+                else if (!audio_host_api_is_pipewire(new_api))
+                    snprintf(g_audio_dlg_config.api_name, sizeof g_audio_dlg_config.api_name, "%s", audio_get_host_api_name(new_api));
 
                 audio_dlg_rebuild_lists();
             }
@@ -617,6 +621,12 @@ void draw_audio_settings_dialog(int screen_w, int screen_h)
         if (sel >= 0) {
             g_audio_dlg_config.device_index =
                 g_dlg_device_global_idx[sel];
+            /* 2.3: and its names - Apply starts the audio again and the numbers can move (Ubuntu Touch: by one
+             * every time), then the device is found by its name, not taken by a number that is now another */
+            if (g_audio_dlg_config.backend != AUDIO_BACKEND_PIPEWIRE)
+                audio_device_names(g_audio_dlg_config.device_index,
+                                   g_audio_dlg_config.api_name, (int)sizeof g_audio_dlg_config.api_name,
+                                   g_audio_dlg_config.dev_name, (int)sizeof g_audio_dlg_config.dev_name);
         }
     } else if (g_dd.open_dropdown_id == 102) {
         int cur_idx = find_sr_index(g_audio_dlg_config.sample_rate);
