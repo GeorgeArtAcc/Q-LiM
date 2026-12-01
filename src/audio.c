@@ -964,6 +964,9 @@ int audio_init(Session *session, const AudioConfig *config)
                 }
                 printf(">>> Audio device '%s': %s\n", g_config.dev_name, found >= 0 ? "found (new number)" : "not found now - using the saved number");
                 if (found >= 0) g_config.device_index = found;
+#ifdef QLIM_UBUNTU_TOUCH
+                else g_config.device_index = -1;     /* 2.3: the numbers move there - a number alone is a random device */
+#endif
             }
         }
     }

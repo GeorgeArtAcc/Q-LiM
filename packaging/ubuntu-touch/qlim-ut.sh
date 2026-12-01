@@ -19,49 +19,11 @@ pcm.!default { type pulse }
 ctl.!default { type pulse }
 pcm.pulse { type pulse }
 ctl.pulse { type pulse }
-<$C/asound-sinks.conf>
 CONF
 export ALSA_CONFIG_PATH="$C/asound.conf"
-# 2.3: every PulseAudio output (the tablet's speakers, Bluetooth headphones ...) as its own device with a clear
-# name - "Tablet speakers (system)", "Bluetooth - <name> (system)". USB cards are left out: Q-LiM uses them
-# directly. Looked at again every few seconds (a Bluetooth headset connected later: Audio > Refresh shows it).
-PACTL=$(command -v pactl 2>/dev/null || echo "$APP/bin/pactl")
-# the tablet's own output: the system's default when that is the tablet's (not USB/Bluetooth), remembered for
-# when a USB card becomes the default; else the "primary" one. (2.3 test 26: the first droid sink was silent)
-TABF="$C/tablet-sink"
-pick_tablet() {
-    def=$("$PACTL" get-default-sink 2>/dev/null)
-    case "$def" in
-        ""|*usb*|*bluez*|*fake*|auto_null) ;;
-        *) printf '%s\n' "$def" > "$TABF" ;;
-    esac
-    [ -s "$TABF" ] && { cat "$TABF"; return; }
-    lst=$("$PACTL" list short sinks 2>/dev/null | awk '{print $2}' | grep -v -e usb -e bluez -e auto_null -e fake)
-    p=$(printf '%s\n' "$lst" | grep primary | head -1)
-    [ -n "$p" ] && echo "$p" || printf '%s\n' "$lst" | head -1
-}
-gen_sinks() {
-    T=$(pick_tablet)
-    "$PACTL" list sinks 2>/dev/null | awk -F': ' '/^[ \t]*Name: /{n=$2} /^[ \t]*Description: /{print n "\t" $2}' |
-    while IFS="$(printf '\t')" read -r n d; do
-        case "$n" in
-            auto_null|*.monitor) continue ;;
-            alsa_output.usb*|*usb-*) continue ;;
-            *bluez*) l="Bluetooth - $d" ;;
-            "$T") l="Tablet speakers" ;;
-            *primary*|*droid*|sink.*) continue ;;   # the tablet's other internal outputs (silent)
-            *) l="$d" ;;
-        esac
-        l=$(printf '%s' "$l" | tr -d '":,{}[]\\$')
-        printf 'pcm."%s (system)" { type pulse; device "%s"; hint { show on; description "%s" } }\n' "$l" "$n" "$l"
-    done
-}
-gen_sinks > "$C/asound-sinks.conf" 2>/dev/null || : > "$C/asound-sinks.conf"
-( while sleep 4; do
-      gen_sinks > "$C/asound-sinks.new" 2>/dev/null
-      cmp -s "$C/asound-sinks.new" "$C/asound-sinks.conf" || mv -f "$C/asound-sinks.new" "$C/asound-sinks.conf"
-  done ) &
-SW=$!
+# (2.3: the PulseAudio outputs as separate named devices were tried and taken out again - the tablet's sound
+#  (Android under PulseAudio) locked up with them; "default" is what the system itself chooses)
+rm -f "$C/asound-sinks.conf" "$C/asound-sinks.new" "$C/tablet-sink"
 cd "$HOME" 2>/dev/null
 # 2.3 test help: what the tablet has for MIDI (a file the Files app can show and send)
 mkdir -p "$HOME/Documents" 2>/dev/null
@@ -106,5 +68,4 @@ fi
 RC=$?
 pkill -f "$APP/qlim-open.qml" 2>/dev/null
 [ -n "$HP" ] && kill "$HP" 2>/dev/null
-kill "$SW" 2>/dev/null
 exit $RC
