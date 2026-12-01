@@ -197,19 +197,19 @@ jobs:
     name: Ubuntu Touch plugins (.click each, 64-bit ARM)
     runs-on: ubuntu-24.04-arm
     container: ubuntu:24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - name: Libraries
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential pkg-config libx11-dev libxext-dev \
-            libxrandr-dev libxcursor-dev libgl-dev libcairo2-dev patchelf click file
+            libxrandr-dev libxcursor-dev libgl-dev libcairo2-dev libsndfile1-dev libfreetype-dev php-cli patchelf click file
       - uses: actions/checkout@v5
       - name: Build the plugin packages
         shell: bash
         run: |
           mkdir -p logs
-          for p in dragonfly; do
+          for p in dragonfly lsp; do
             sh packaging/ubuntu-touch/build-plugin-click.sh $p 2>&1 | tee logs/build-$p.txt || echo "$p failed"
           done
       - uses: actions/upload-artifact@v5
