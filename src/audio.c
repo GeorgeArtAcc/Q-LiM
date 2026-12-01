@@ -1069,6 +1069,7 @@ int audio_init(Session *session, const AudioConfig *config)
 
     /* Try the chosen device; if it is busy/broken — once more with the system default. */
     bool tried_default = false;
+    int busy_tries = 0;                     /* 2.3 Ubuntu Touch: a USB card still held by the system's sound */
 #ifdef _WIN32
     bool tried_rate = false;
 #endif
@@ -1183,6 +1184,16 @@ int audio_init(Session *session, const AudioConfig *config)
             tried_rate = true;
             printf(">>> Trying the device's own rate %d Hz\n", (int)dev->defaultSampleRate);
             g_config.sample_rate = (int)dev->defaultSampleRate;
+            continue;
+        }
+#endif
+#ifdef QLIM_UBUNTU_TOUCH
+        /* 2.3: just plugged in / just let go by the system's sound (PulseAudio keeps a USB card for a few seconds
+         * after its last use) - the first try fails, a later one works ("I have to choose it twice") */
+        if (dev && strstr(dev->name, "(hw:") && busy_tries < 8) {
+            ++busy_tries;
+            printf(">>> '%s' is busy - trying again (%d)\n", dev->name, busy_tries);
+            Pa_Sleep(750);
             continue;
         }
 #endif
