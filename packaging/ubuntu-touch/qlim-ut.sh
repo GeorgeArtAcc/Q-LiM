@@ -13,8 +13,9 @@ export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export QLIM_FONT="$APP/assets/DejaVuSans.ttf"
 
-SYS=/usr/share/alsa/alsa.conf
-[ -f "$SYS" ] || SYS="$APP/share/alsa/alsa.conf"
+# ALSA's own setup files: the copy in this package (a confined app may not read /usr/share/alsa)
+export ALSA_CONFIG_DIR="$APP/share/alsa"
+SYS="$APP/share/alsa/alsa.conf"
 P="$APP/lib/alsa-lib"
 printf '<%s>\npcm_type.pulse { lib "%s/libasound_module_pcm_pulse.so" }\nctl_type.pulse { lib "%s/libasound_module_ctl_pulse.so" }\npcm.!default { type pulse }\nctl.!default { type pulse }\npcm.pulse { type pulse }\nctl.pulse { type pulse }\n' \
     "$SYS" "$P" "$P" > "$C/asound.conf"
