@@ -32,6 +32,13 @@
 #define MAX_OUTPUT_CHANNELS       MAX_HW_OUT
 
 static bool dev_hidden(const PaDeviceInfo *info);   /* 2.3 (below) */
+#ifdef QLIM_UBUNTU_TOUCH
+/* 2.3: an output that may be the tablet's own speakers (the system's default is them when no card is plugged in) */
+static bool ut_tablet_out(const char *n)
+{
+    return !strcmp(n, "default") || !strcmp(n, "pulse") || !strcmp(n, "Tablet speakers (system)");
+}
+#endif
 static Session  *g_session = NULL;
 static PaStream *g_stream  = NULL;
 
@@ -653,6 +660,17 @@ static bool xdev_open(int i)
         }
         if (dev == paNoDevice) { snprintf(x->why, sizeof x->why, "not connected now"); return false; }
         if (g_stream && dev == g_config.device_index) { snprintf(x->why, sizeof x->why, "this is the main card"); return false; }
+#ifdef QLIM_UBUNTU_TOUCH
+        {   /* 2.3: "default" and "Tablet speakers" can be the same speakers - two streams to them lock up the
+             * tablet's sound (Android under PulseAudio) until it is restarted */
+            const PaDeviceInfo *md = g_stream ? Pa_GetDeviceInfo(g_config.device_index) : NULL;
+            const PaDeviceInfo *xd = Pa_GetDeviceInfo(dev);
+            if (md && xd && ut_tablet_out(md->name) && ut_tablet_out(xd->name)) {
+                snprintf(x->why, sizeof x->why, "the same speakers as the main output");
+                return false;
+            }
+        }
+#endif
         const PaDeviceInfo *di = Pa_GetDeviceInfo(dev);
         int ch = c->channels < di->maxOutputChannels ? c->channels : di->maxOutputChannels;
         if (ch < 1) { snprintf(x->why, sizeof x->why, "no outputs"); return false; }
@@ -1213,7 +1231,7 @@ void audio_shutdown(void)
     Pa_Terminate();
     if (g_start_mark) start_mark_set(false);
 #ifdef QLIM_UBUNTU_TOUCH
-    usleep(500000);    /* 2.3: the tablet's sound (Android under PulseAudio) can lock up when an output is closed
+    Pa_Sleep(500);     /* 2.3: the tablet's sound (Android under PulseAudio) can lock up when an output is closed
                           and opened again at once - a short pause before the next one */
 #endif
     printf("Audio shut down.\n");
