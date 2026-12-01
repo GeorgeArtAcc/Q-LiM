@@ -173,7 +173,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential pkg-config libsdl2-dev libsdl2-ttf-dev \
-            portaudio19-dev libsndfile1-dev librtmidi-dev libx11-dev libasound2-plugins pulseaudio-utils click file
+            portaudio19-dev libsndfile1-dev librtmidi-dev libx11-dev libasound2-plugins pulseaudio-utils libgl-dev libxext-dev libxrandr-dev libxcursor-dev click file
       - uses: actions/checkout@v5
       - name: Build the .click
         shell: bash
