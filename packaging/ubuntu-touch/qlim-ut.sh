@@ -6,6 +6,9 @@ APP=$(dirname "$(readlink -f "$0")")
 export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export QLIM_FONT="$APP/assets/DejaVuSans.ttf"
+# 2.3: the plugins that come with the package (Dragonfly Reverb, ZAM) + the user's own in the usual places
+export CLAP_PATH="$APP/plugins/clap${CLAP_PATH:+:$CLAP_PATH}"
+export VST3_PATH="$APP/plugins/vst3${VST3_PATH:+:$VST3_PATH}"
 C="$HOME/.cache/qlim.georgeartacc"
 mkdir -p "$C"
 # ALSA -> PulseAudio (Ubuntu Touch plays everything through PulseAudio)

@@ -34,7 +34,23 @@ mkdir -p $R/share/alsa; cp -r /usr/share/alsa/* $R/share/alsa/ 2>/dev/null || tr
 mkdir -p $R/bin; cp /usr/bin/pactl $R/bin/ 2>/dev/null || true
 # the libraries: everything that ldd finds, except the base the phone has (and must be its own: the graphics driver)
 SKIP='^(ld-linux|libc\.|libm\.|libdl\.|librt\.|libpthread\.|libgcc_s|libstdc\+\+|libEGL|libGLES|libGL\.|libGLX|libGLdispatch|libOpenGL|libhybris|libwayland-|libxkbcommon|libpulse|libdbus|libsystemd|libudev|libdrm|libgbm|libasound\.)'
-for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so $R/bin/*; do
+# 2.3: free plugins in the package (GPL-3: Dragonfly Reverb; ZAM plugins) - their sound only (no windows: the tablet
+# has no X11); Q-LiM shows their knobs itself. CLAP and VST3 (Q-LiM's LV2 host has no "worker" Dragonfly needs).
+# A failed plugin build never stops the package.
+mkdir -p $R/plugins/clap $R/plugins/vst3
+build_dpf() {   # $1 = git url, $2 = folder
+    rm -rf "/tmp/$2"
+    git clone --depth 1 --recursive --shallow-submodules "$1" "/tmp/$2" >/dev/null 2>&1 || { echo "plugins: cannot get $2"; return; }
+    make -k -C "/tmp/$2" -j"$J" HAVE_OPENGL=false HAVE_CAIRO=false HAVE_X11=false HAVE_JACK=false >"/tmp/$2.log" 2>&1 ||
+        echo "plugins: $2 built only in part (see the log)"
+    for f in /tmp/$2/bin/*.clap; do [ -e "$f" ] && cp -r "$f" $R/plugins/clap/; done
+    for f in /tmp/$2/bin/*.vst3; do [ -e "$f" ] && cp -r "$f" $R/plugins/vst3/; done
+    tail -5 "/tmp/$2.log"
+}
+build_dpf https://github.com/michaelwillis/dragonfly-reverb dragonfly
+build_dpf https://github.com/zamaudio/zam-plugins zam
+echo "plugins in the package:"; ls $R/plugins/clap $R/plugins/vst3
+for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so $R/bin/* $R/plugins/clap/*.clap $(find $R/plugins/vst3 -name '*.so' 2>/dev/null); do
     ldd "$bin" | awk '/=> \//{print $3}'
 done | sort -u | while read -r lib; do
     n=$(basename "$lib")
