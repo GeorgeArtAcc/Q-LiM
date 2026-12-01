@@ -1,6 +1,6 @@
 # Q-LiM
 
-**Q-LiM е програма за изпълнения на живо с аудио клипове, за Linux и Windows.** Слагаш клипове в мрежа от канали × сцени и ги пускаш, спираш, въртиш в кръг и миксираш на живо. Работи подобно на изгледа със сесии в Ableton Live или Bitwig. Q-LiM е малка, бърза и свободна програма.
+**Q-LiM е програма за изпълнения на живо с аудио клипове, за Linux и Windows** - а като бета и за Android, macOS, ARM компютри и Ubuntu Touch. Слагаш клипове в мрежа от канали × сцени и ги пускаш, спираш, въртиш в кръг и миксираш на живо. Работи подобно на изгледа със сесии в Ableton Live или Bitwig. Q-LiM е малка, бърза и свободна програма.
 
 ![Главният прозорец на Q-LiM](docs/screenshots/main.png)
 
@@ -18,6 +18,17 @@
 | Темата OLED Black в стил Modern, с MIDI клип в редактора (piano roll) | Прозорци на плъгини (LSP Parametric Equalizer, Vitalium) |
 | [![Тема Paper](docs/screenshots/light.png)](docs/screenshots/light.png) | [![Стил Classic](docs/screenshots/classic.png)](docs/screenshots/classic.png) |
 | Светлата тема Paper (спокойно сиво, никога ярко бяло) | Стилът Classic с темата Aurora |
+
+### Ubuntu Touch (бета)
+
+Същата Q-LiM на таблет с Ubuntu Touch: цялата мрежа с клипове, миксерът, вълната, USB звукови карти и USB MIDI контролери, и плъгини със собствените им прозорци.
+
+| | |
+|---|---|
+| [![Q-LiM на Ubuntu Touch](docs/screenshots/ubuntu-touch.png)](docs/screenshots/ubuntu-touch.png) | [![Прозорец на плъгин на Ubuntu Touch](docs/screenshots/ubuntu-touch-plugin.png)](docs/screenshots/ubuntu-touch-plugin.png) |
+| На цял екран на Lenovo Tab M10 HD: свирещи клипове и вълната на избрания | Плъгин със собствен прозорец (Dragonfly Plate Reverb) на канал |
+| [![Q-LiM в прозорец на Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | |
+| В прозорец, в настолния режим на Ubuntu Touch | |
 
 *[Read in English](README.md)* · **[Ръководство](docs/MANUAL.bg.md)**
 
@@ -85,15 +96,27 @@
 
 | Система | Файл | Инсталиране |
 |---|---|---|
-| Ubuntu, Linux Mint, Debian | `qlim_2.0.0-3_amd64.deb` | двоен клик или `sudo apt install ./qlim_2.0.0-3_amd64.deb` |
-| Fedora, RHEL, openSUSE | `qlim-2.0.0-3.x86_64.rpm` | `sudo dnf install ./qlim-2.0.0-3.x86_64.rpm` |
-| Alpine Linux | `qlim_2.0.0-r3_x86_64.apk` | `doas apk add --allow-untrusted qlim_2.0.0-r3_x86_64.apk` |
-| Всеки Linux (без инсталиране) | `Q-LiM-2.0.0-x86_64.AppImage` | направи го изпълним и го пусни |
-| 32-битов Linux (Debian, Ubuntu, Mint, antiX ...) | `qlim_2.0.0-3_i386.deb` | `sudo apt install ./qlim_2.0.0-3_i386.deb` |
-| 32-битов Linux (Fedora, openSUSE ...) | `qlim-2.0.0-3.i386.rpm` | `sudo dnf install ./qlim-2.0.0-3.i386.rpm` |
-| 32-битов Alpine | `qlim_2.0.0-r3_x86.apk` | `doas apk add --allow-untrusted qlim_2.0.0-r3_x86.apk` |
-| Windows XP, Vista, 7, 8, 10, 11 (32 и 64-битов) | `Q-LiM-2.0.0-Setup-Windows-32bit-64bit.exe` | пусни инсталатора - сам избира правилната версия |
-| Windows XP – 11, без инсталиране (portable) | `Q-LiM-2.0.0-Windows-32bit-portable.zip` | разархивирай където искаш (и на флашка) и пусни `qlim.exe` |
+| Ubuntu, Linux Mint, Debian | `qlim_2.3.0-10_amd64.deb` | двоен клик или `sudo apt install ./qlim_2.3.0-10_amd64.deb` |
+| Fedora, RHEL, openSUSE | `qlim-2.3.0-10.x86_64.rpm` | `sudo dnf install ./qlim-2.3.0-10.x86_64.rpm` |
+| Alpine Linux | `qlim_2.3.0-r10_x86_64.apk` | `doas apk add --allow-untrusted qlim_2.3.0-r10_x86_64.apk` |
+| Всеки Linux (без инсталиране) | `Q-LiM-2.3.0-x86_64.AppImage` | направи го изпълним и го пусни |
+| 32-битов Linux (Debian, Ubuntu, Mint, antiX ...) | `qlim_2.3.0-10_i386.deb` | `sudo apt install ./qlim_2.3.0-10_i386.deb` |
+| 32-битов Linux (Fedora, openSUSE ...) | `qlim-2.3.0-10.i386.rpm` | `sudo dnf install ./qlim-2.3.0-10.i386.rpm` |
+| 32-битов Alpine | `qlim_2.3.0-r10_x86.apk` | `doas apk add --allow-untrusted qlim_2.3.0-r10_x86.apk` |
+| Windows XP, Vista, 7, 8, 10, 11 (32 и 64-битов) | `Q-LiM-2.3.0-Setup-Windows-32bit-64bit.exe` | пусни инсталатора - сам избира правилната версия |
+| Windows XP – 11, без инсталиране (portable) | `Q-LiM-2.3.0-Windows-32bit-portable.zip` | разархивирай където искаш (и на флашка) и пусни `qlim.exe` |
+
+**Бета** (нови в 2.3 - работят, но са пробвани на по-малко устройства; пиши ни какво откриеш):
+
+| Система | Файл | Инсталиране |
+|---|---|---|
+| Android 10+ (64-битов ARM) | `Q-LiM-2.3.0-android-arm64.apk` | отвори го на телефона / таблета и разреши инсталиране от този източник |
+| Ubuntu Touch 24.04-2.x (64-битов ARM) | `Q-LiM-2.3.0-ubuntu-touch-arm64.click` | тапни го във Files - OpenStore го инсталира |
+| macOS 15+ (Apple Silicon) | `Q-LiM-2.3.0-macos-arm64.dmg` | отвори го и плъзни Q-LiM в Applications |
+| macOS 15+ (Intel) | `Q-LiM-2.3.0-macos-x86_64.dmg` | същото |
+| Linux на ARM, 64-битов (Raspberry Pi 4/5 с 64-битова система ...) | `qlim_2.3.0-10_arm64.deb` | `sudo apt install ./qlim_2.3.0-10_arm64.deb` |
+| Linux на ARM, 32-битов (Raspberry Pi OS 32-bit ...) | `qlim_2.3.0-10_armhf.deb` | `sudo apt install ./qlim_2.3.0-10_armhf.deb` |
+| Windows 10 / 11 на ARM (ARM64), без инсталиране | `Q-LiM-2.3.0-Windows-ARM64-portable.zip` | разархивирай и пусни `qlim.exe` |
 
 Бележки:
 - **Linux пакетите** искат по-нова система: Ubuntu 22.04+, Mint 21+, Debian 12+ или Fedora 35+. Нужните библиотеки са вътре в пакета. Каквото липсва, apt, dnf или apk го слагат автоматично.
@@ -105,6 +128,9 @@
 
   Внимание: след изключване Windows не позволява да се включи пак без преинсталиране. Антивирусата (Microsoft Defender) остава включена.
 - **ASIO драйверът** идва от производителя на звуковата карта (или ASIO4ALL). Q-LiM само го ползва и не инсталира нищо.
+- **Android**: .apk файлът не е от Google Play, затова Android пита веднъж дали да разреши инсталиране от браузъра или файловия мениджър. Q-LiM иска достъп до файловете (за звуковите файлове и проектите), а до микрофона - само когато записваш.
+- **Ubuntu Touch**: ако звукът на таблета "заседне" (тишина във всички приложения), натисни **Reset Sound** в Edit → Audio. Плъгините не са в пакета на Q-LiM - ще бъдат отделни пакети в OpenStore.
+- **macOS**: Q-LiM не е подписана от Apple. Първия път: десен клик върху Q-LiM.app → Open → Open. Прозорците на плъгините още не се отварят на macOS (самите плъгини работят).
 
 ## На какво е тествана
 
@@ -122,6 +148,9 @@ Q-LiM е направена да работи добре на всеки ком�
 | Lenovo ThinkCentre M920x | Linux Mint | основният компютър за разработка |
 | VirtualBox | Windows XP, Windows 7, Windows 11 | инсталиране и всекидневна работа, тествано от автора |
 | Wine (Linux) | Windows 64-битов и 32-битов (XP режим) | тестовете на отделния процес за плъгини под Windows |
+| Lenovo Tab M10 HD (2-ро поколение, LTE) | Ubuntu Touch 24.04-2.2 | с Focusrite Scarlett 2i2 и KORG nanoKONTROL Studio през USB |
+| Google Pixel 9a | Android | телефонният изглед |
+| Машините на GitHub | macOS 15 (Apple Silicon и Intel), Linux ARM 64-битов | Q-LiM тръгва и автоматичните тестове минават при всяка сборка |
 
 ### Стари видеокарти и USB звукови карти (Linux)
 

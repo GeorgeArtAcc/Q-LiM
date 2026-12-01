@@ -6,7 +6,7 @@ APP=$(dirname "$(readlink -f "$0")")
 export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export QLIM_FONT="$APP/assets/DejaVuSans.ttf"
-# 2.3: the plugin that comes with the package (Dragonfly Reverb) + the user's own in the usual places
+# 2.3: plugins in the package (none in the release; test builds) + the user's own in the usual places
 export CLAP_PATH="$APP/plugins/clap${CLAP_PATH:+:$CLAP_PATH}"
 export VST3_PATH="$APP/plugins/vst3${VST3_PATH:+:$VST3_PATH}"
 # plugin windows are X11: Ubuntu Touch 24.04 shows X11 windows through Xwayland (display :0). Q-LiM itself stays

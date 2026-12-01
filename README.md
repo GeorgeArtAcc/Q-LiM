@@ -1,6 +1,6 @@
 # Q-LiM
 
-**Q-LiM is a live clip launcher for Linux and Windows.** You put audio clips into a grid of channels × scenes and start, stop, loop and mix them live. The workflow is close to the session view of Ableton Live or Bitwig, but Q-LiM is small, fast and free software.
+**Q-LiM is a live clip launcher for Linux and Windows** - and, as a beta, for Android, macOS, ARM computers and Ubuntu Touch. You put audio clips into a grid of channels × scenes and start, stop, loop and mix them live. The workflow is close to the session view of Ableton Live or Bitwig, but Q-LiM is small, fast and free software.
 
 ![Q-LiM main window](docs/screenshots/main.png)
 
@@ -18,6 +18,17 @@
 | The OLED Black theme in the Modern style, with a MIDI clip in the piano roll | Plugin windows (LSP Parametric Equalizer, Vitalium) |
 | [![Paper theme](docs/screenshots/light.png)](docs/screenshots/light.png) | [![Classic style](docs/screenshots/classic.png)](docs/screenshots/classic.png) |
 | The light Paper theme (a calm grey, never bright white) | The Classic style with the Aurora theme |
+
+### Ubuntu Touch (beta)
+
+The same Q-LiM on a tablet with Ubuntu Touch: the whole clip grid, the mixer, the waveform, USB sound cards and USB MIDI controllers, and plugins with their own windows.
+
+| | |
+|---|---|
+| [![Q-LiM on Ubuntu Touch](docs/screenshots/ubuntu-touch.png)](docs/screenshots/ubuntu-touch.png) | [![A plugin window on Ubuntu Touch](docs/screenshots/ubuntu-touch-plugin.png)](docs/screenshots/ubuntu-touch-plugin.png) |
+| Full screen on a Lenovo Tab M10 HD: clips playing and the waveform of the selected one | A plugin with its own window (Dragonfly Plate Reverb) on a channel |
+| [![Q-LiM in a window on Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | |
+| In a window, in Ubuntu Touch's desktop mode | |
 
 *[Прочети на български](README.bg.md)* · **[User Manual](docs/MANUAL.md)**
 
@@ -83,15 +94,27 @@ Ready-made builds are on the [Releases](../../releases) page:
 
 | System | File | Install |
 |---|---|---|
-| Ubuntu, Linux Mint, Debian | `qlim_2.0.0-3_amd64.deb` | `sudo apt install ./qlim_2.0.0-3_amd64.deb` (or double-click it) |
-| Fedora, RHEL, openSUSE | `qlim-2.0.0-3.x86_64.rpm` | `sudo dnf install ./qlim-2.0.0-3.x86_64.rpm` |
-| Alpine Linux | `qlim_2.0.0-r3_x86_64.apk` | `doas apk add --allow-untrusted qlim_2.0.0-r3_x86_64.apk` |
-| Any Linux (no install) | `Q-LiM-2.0.0-x86_64.AppImage` | make it executable, then run it |
-| 32-bit Linux (Debian, Ubuntu, Mint, antiX ...) | `qlim_2.0.0-3_i386.deb` | `sudo apt install ./qlim_2.0.0-3_i386.deb` |
-| 32-bit Linux (Fedora, openSUSE ...) | `qlim-2.0.0-3.i386.rpm` | `sudo dnf install ./qlim-2.0.0-3.i386.rpm` |
-| 32-bit Alpine | `qlim_2.0.0-r3_x86.apk` | `doas apk add --allow-untrusted qlim_2.0.0-r3_x86.apk` |
-| Windows XP, Vista, 7, 8, 10, 11 (32 and 64-bit) | `Q-LiM-2.0.0-Setup-Windows-32bit-64bit.exe` | run the installer - it picks the right version itself |
-| Windows XP – 11, no install (portable) | `Q-LiM-2.0.0-Windows-32bit-portable.zip` | unzip anywhere (also a USB stick), run `qlim.exe` |
+| Ubuntu, Linux Mint, Debian | `qlim_2.3.0-10_amd64.deb` | `sudo apt install ./qlim_2.3.0-10_amd64.deb` (or double-click it) |
+| Fedora, RHEL, openSUSE | `qlim-2.3.0-10.x86_64.rpm` | `sudo dnf install ./qlim-2.3.0-10.x86_64.rpm` |
+| Alpine Linux | `qlim_2.3.0-r10_x86_64.apk` | `doas apk add --allow-untrusted qlim_2.3.0-r10_x86_64.apk` |
+| Any Linux (no install) | `Q-LiM-2.3.0-x86_64.AppImage` | make it executable, then run it |
+| 32-bit Linux (Debian, Ubuntu, Mint, antiX ...) | `qlim_2.3.0-10_i386.deb` | `sudo apt install ./qlim_2.3.0-10_i386.deb` |
+| 32-bit Linux (Fedora, openSUSE ...) | `qlim-2.3.0-10.i386.rpm` | `sudo dnf install ./qlim-2.3.0-10.i386.rpm` |
+| 32-bit Alpine | `qlim_2.3.0-r10_x86.apk` | `doas apk add --allow-untrusted qlim_2.3.0-r10_x86.apk` |
+| Windows XP, Vista, 7, 8, 10, 11 (32 and 64-bit) | `Q-LiM-2.3.0-Setup-Windows-32bit-64bit.exe` | run the installer - it picks the right version itself |
+| Windows XP – 11, no install (portable) | `Q-LiM-2.3.0-Windows-32bit-portable.zip` | unzip anywhere (also a USB stick), run `qlim.exe` |
+
+**Beta** (new in 2.3 - they work, but have been tried on fewer devices; please report what you find):
+
+| System | File | Install |
+|---|---|---|
+| Android 10+ (64-bit ARM) | `Q-LiM-2.3.0-android-arm64.apk` | open it on the phone / tablet and allow installing from this source |
+| Ubuntu Touch 24.04-2.x (64-bit ARM) | `Q-LiM-2.3.0-ubuntu-touch-arm64.click` | tap it in the Files app - OpenStore installs it |
+| macOS 15+ (Apple Silicon) | `Q-LiM-2.3.0-macos-arm64.dmg` | open it, drag Q-LiM to Applications |
+| macOS 15+ (Intel) | `Q-LiM-2.3.0-macos-x86_64.dmg` | the same |
+| Linux on ARM, 64-bit (Raspberry Pi 4/5 with a 64-bit system ...) | `qlim_2.3.0-10_arm64.deb` | `sudo apt install ./qlim_2.3.0-10_arm64.deb` |
+| Linux on ARM, 32-bit (Raspberry Pi OS 32-bit ...) | `qlim_2.3.0-10_armhf.deb` | `sudo apt install ./qlim_2.3.0-10_armhf.deb` |
+| Windows 10 / 11 on ARM (ARM64), no install | `Q-LiM-2.3.0-Windows-ARM64-portable.zip` | unzip, run `qlim.exe` |
 
 Notes:
 - **Linux packages** need glibc 2.34 or newer (Ubuntu 22.04+, Mint 21+, Debian 12+, Fedora 35+). **The 32-bit ones** need only glibc 2.17 (2012) and run on old processors too (no SSE2 needed). The libraries Q-LiM needs are built in. The few that every desktop already has (ALSA, X11) are installed automatically by apt, dnf or apk.
@@ -104,6 +127,9 @@ Notes:
 
   Note: Windows does not let you turn Smart App Control on again without reinstalling Windows. Your antivirus (Microsoft Defender) stays on.
 - **ASIO on Windows**: the ASIO driver itself comes from your sound card's maker (Focusrite, Behringer…) or from ASIO4ALL. Q-LiM only uses it; it does not install anything.
+- **Android**: the .apk is not from Google Play, so Android asks once to allow installing apps from your browser or file manager. Q-LiM asks for access to your files (to open your sound files and projects) and for the microphone only when you record.
+- **Ubuntu Touch**: if the sound of the tablet gets stuck (silence in every app), press **Reset Sound** in Edit → Audio. Plugins are not in the Q-LiM package - they will come as separate packages in OpenStore.
+- **macOS**: Q-LiM is not signed by Apple. The first time, right-click Q-LiM.app → Open → Open. Plugin windows do not open on macOS yet (the plugins themselves work).
 
 ## Tested on
 
@@ -121,6 +147,9 @@ Q-LiM is made to run well on any computer, from a laptop of 2006 to a new studio
 | Lenovo ThinkCentre M920x | Linux Mint | the main development machine |
 | VirtualBox | Windows XP, Windows 7, Windows 11 | installing and everyday use, tested by the author |
 | Wine (Linux) | Windows 64-bit and 32-bit (XP mode) | the Windows plugin sandbox tests |
+| Lenovo Tab M10 HD (2nd gen, LTE) | Ubuntu Touch 24.04-2.2 | with a Focusrite Scarlett 2i2 and a KORG nanoKONTROL Studio over USB |
+| Google Pixel 9a | Android | the phone layout |
+| GitHub's machines | macOS 15 (Apple Silicon and Intel), Linux ARM 64-bit | Q-LiM starts and the automated tests pass on each build |
 
 ### Old graphics cards and USB sound cards (Linux)
 

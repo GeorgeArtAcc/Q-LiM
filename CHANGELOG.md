@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.3.0 — 2026-12-01
+**Q-LiM on more systems.** Linux (64 and 32-bit) and Windows stay the main, stable builds. New, as **Beta**:
+- **Android** (64-bit ARM, Android 10+): its own low-latency audio driver (AAudio, USB sound cards and their
+  channels, the microphone), USB MIDI, Android's own Open / Save windows, plays on with the screen locked, MP3 / M4A /
+  AAC and more through Android's decoders.
+- **macOS 15+** (Apple Silicon and Intel): a Q-LiM.app in a .dmg. Plugin windows are not there yet; not yet tried on a real Mac.
+- **Linux on ARM** (64-bit and 32-bit, e.g. Raspberry Pi): .deb packages.
+- **Windows on ARM** (ARM64): a zip without installing (was a test build in 2.2.6).
+- **Ubuntu Touch** (64-bit ARM, 24.04-2.x, phones and tablets): a .click for OpenStore. Its own Open / Save windows,
+  "Open with Q-LiM" from the Files app (finds the original project), USB sound cards, USB MIDI (read straight from
+  the device - those systems have no ALSA sequencer), a "Reset Sound" button in Edit → Audio (restarts the tablet's
+  sound when it gets stuck), plugin windows through Xwayland.
+
+**Touch screens** (Android, Ubuntu Touch): hold = right click, two fingers = wheel, pinch = zoom in the waveform,
+one finger scrolls the clips, the library, drop-down lists and dialog lists, several faders at once, File → Exit
+(asks to save).
+
+**Phone layout** (Edit → Interface: Auto / Phone / Desktop): tabs Clips / Mixer / Wave + MIDI Learn and More; every
+dialog as a whole page with a Back button; finger-size top bar; the waveform over the whole Wave tab; the Mixer tab
+with only the faders (a sideways slide scrolls them).
+
+**For every system:**
+- Drop-down lists scroll freely - before, the selected item pulled the list back to itself.
+- The waveform no longer disappears when it is made taller than the window fits (it stops at the largest size, and
+  its handle stays).
+- Edit → Audio: the chosen device is applied by its name (if the numbers of the devices change, Q-LiM no longer
+  takes another device or falls back to the default).
+- Linux: when there is no ALSA sequencer, MIDI is read straight from the devices (/dev/snd/midi*).
+- The phone graphics layer's "dlopen failed" lines in the log are no longer shown as errors.
+
 ## 2.2.6 — 2026-11-27
 - **Windows, Edit → Audio with an ASIO driver**: the "ASIO Panel" button pushed "Sound Cards..." under "Apply". The
   window is now as wide as its buttons need, so all of them are seen whole.
