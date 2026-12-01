@@ -712,6 +712,31 @@ static void walk_click_packages(int pf)
 }
 #endif
 
+#ifdef QLIM_UBUNTU_TOUCH
+/* 2.3 Ubuntu Touch: a plugin package may hold many plugins in one file (LSP: ~200). Its qlim-show.txt lists the
+ * ones to show (one name part per line, case does not matter); the others stay hidden. No file = all are shown. */
+static bool click_plugin_shown(const PluginInfo *pi)
+{
+    const char *pre = "/opt/click.ubuntu.com/";
+    size_t pl = strlen(pre);
+    if (strncmp(pi->path, pre, pl) != 0) return true;
+    const char *e = strchr(pi->path + pl, '/');
+    if (!e) return true;
+    char f[PATH_MAX];
+    snprintf(f, sizeof f, "%.*s/current/qlim-show.txt", (int)(e - pi->path), pi->path);
+    FILE *fp = fopen(f, "r");
+    if (!fp) return true;
+    bool show = false;
+    char line[200];
+    while (!show && fgets(line, sizeof line, fp)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] && line[0] != '#' && strcasestr(pi->name, line)) show = true;
+    }
+    fclose(fp);
+    return show;
+}
+#endif
+
 static void *scan_thread(void *arg)
 {
     (void)arg;
@@ -772,6 +797,9 @@ static void *scan_thread(void *arg)
     g_cache = nc; g_ncache = nnc;
     cache_save();
     cache_clear();
+#ifdef QLIM_UBUNTU_TOUCH
+    { int k = 0; for (int i = 0; i < L.npl; ++i) if (click_plugin_shown(&L.pl[i])) L.pl[k++] = L.pl[i]; L.npl = k; }
+#endif
     if (L.npl) qsort(L.pl, (size_t)L.npl, sizeof *L.pl, cmp_pl);
     if (L.npr) qsort(L.pr, (size_t)L.npr, sizeof *L.pr, cmp_pr);
     printf(">>> Plugins: %d usable, %d with problems (%d files checked now, %d from cache)\n",
