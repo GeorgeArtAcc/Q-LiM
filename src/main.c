@@ -1344,6 +1344,14 @@ int main(int argc, char **argv)
             bool was_lost = audio_is_lost();
             AudioConfig cur = audio_get_current_config();
             audio_shutdown();
+#ifdef QLIM_UBUNTU_TOUCH
+            if (ui_take_sound_reset()) {             /* 2.3: restart the tablet's sound service (PulseAudio) */
+                printf(">>> Reset Sound: restarting the system's sound\n");
+                int sr = system("systemctl --user restart pulseaudio >/dev/null 2>&1");
+                (void)sr;
+                sleep(2);
+            }
+#endif
             int rc = audio_init(session, &cur);
             ui_audio_refresh_done();
             if (rc == 0) {

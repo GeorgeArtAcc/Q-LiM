@@ -32,11 +32,11 @@ TABF="$C/tablet-sink"
 pick_tablet() {
     def=$("$PACTL" get-default-sink 2>/dev/null)
     case "$def" in
-        ""|*usb*|*bluez*|auto_null) ;;
+        ""|*usb*|*bluez*|*fake*|auto_null) ;;
         *) printf '%s\n' "$def" > "$TABF" ;;
     esac
     [ -s "$TABF" ] && { cat "$TABF"; return; }
-    lst=$("$PACTL" list short sinks 2>/dev/null | awk '{print $2}' | grep -v -e usb -e bluez -e auto_null)
+    lst=$("$PACTL" list short sinks 2>/dev/null | awk '{print $2}' | grep -v -e usb -e bluez -e auto_null -e fake)
     p=$(printf '%s\n' "$lst" | grep primary | head -1)
     [ -n "$p" ] && echo "$p" || printf '%s\n' "$lst" | head -1
 }

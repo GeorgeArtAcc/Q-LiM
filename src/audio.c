@@ -1212,6 +1212,10 @@ void audio_shutdown(void)
 #endif
     Pa_Terminate();
     if (g_start_mark) start_mark_set(false);
+#ifdef QLIM_UBUNTU_TOUCH
+    usleep(500000);    /* 2.3: the tablet's sound (Android under PulseAudio) can lock up when an output is closed
+                          and opened again at once - a short pause before the next one */
+#endif
     printf("Audio shut down.\n");
 }
 
