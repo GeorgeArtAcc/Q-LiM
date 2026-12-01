@@ -32,24 +32,8 @@ cp /usr/lib/$MA/alsa-lib/libasound_module_conf_pulse.so $R/lib/alsa-lib/ 2>/dev/
 mkdir -p $R/share/alsa; cp -r /usr/share/alsa/* $R/share/alsa/ 2>/dev/null || true
 # the libraries: everything that ldd finds, except the base the phone has (and must be its own: the graphics driver)
 SKIP='^(ld-linux|libc\.|libm\.|libdl\.|librt\.|libpthread\.|libgcc_s|libstdc\+\+|libEGL|libGLES|libGL\.|libGLX|libGLdispatch|libOpenGL|libhybris|libwayland-|libxkbcommon|libpulse|libdbus|libsystemd|libudev|libdrm|libgbm|libasound\.)'
-# 2.3: plugins are NOT in the Q-LiM package (they will be separate OpenStore packages). build_dpf is kept for those:
-# QLIM_UT_PLUGINS=1 builds Dragonfly Reverb (GPL-3) into this package for tests - with its own windows (X11 + OpenGL,
-# shown on the tablet through Xwayland), CLAP and VST3. A failed plugin build never stops the package.
-mkdir -p $R/plugins/clap $R/plugins/vst3
-build_dpf() {   # $1 = git url, $2 = folder
-    rm -rf "/tmp/$2"
-    git clone --depth 1 --recursive --shallow-submodules "$1" "/tmp/$2" >/dev/null 2>&1 || { echo "plugins: cannot get $2"; return; }
-    make -k -C "/tmp/$2" -j"$J" HAVE_JACK=false >"/tmp/$2.log" 2>&1 ||
-        echo "plugins: $2 built only in part (see the log)"
-    for f in /tmp/$2/bin/*.clap; do [ -e "$f" ] && cp -r "$f" $R/plugins/clap/; done
-    for f in /tmp/$2/bin/*.vst3; do [ -e "$f" ] && cp -r "$f" $R/plugins/vst3/; done
-    tail -5 "/tmp/$2.log"
-}
-if [ -n "$QLIM_UT_PLUGINS" ]; then
-    build_dpf https://github.com/michaelwillis/dragonfly-reverb dragonfly
-    echo "plugins in the package:"; ls $R/plugins/clap $R/plugins/vst3
-fi
-for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so $R/plugins/clap/*.clap $(find $R/plugins/vst3 -name '*.so' 2>/dev/null); do
+# plugins are not in this package: each comes as its own .click (packaging/ubuntu-touch/build-plugin-click.sh)
+for bin in $R/qlim $R/qlim-separate $R/lib/alsa-lib/*.so; do
     ldd "$bin" | awk '/=> \//{print $3}'
 done | sort -u | while read -r lib; do
     n=$(basename "$lib")

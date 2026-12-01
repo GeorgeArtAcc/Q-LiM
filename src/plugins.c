@@ -692,6 +692,26 @@ static void *scan_worker(void *arg)
     return NULL;
 }
 
+#ifdef QLIM_UBUNTU_TOUCH
+/* 2.3 Ubuntu Touch: plugins come as their own .click packages (e.g. qlim-dragonfly.georgeartacc). Every installed
+ * click is in /opt/click.ubuntu.com/<name>/current/ - its clap/, vst3/ and lv2/ folders are searched. */
+static void walk_click_packages(int pf)
+{
+    static const char *const sub[PF_COUNT] = { "vst3", NULL, "lv2", "clap" };
+    if (!sub[pf]) return;
+    DIR *d = opendir("/opt/click.ubuntu.com");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        char p[PATH_MAX];
+        if ((size_t)snprintf(p, sizeof p, "/opt/click.ubuntu.com/%s/current/%s", de->d_name, sub[pf]) >= sizeof p) continue;
+        walk(pf, p, 0);
+    }
+    closedir(d);
+}
+#endif
+
 static void *scan_thread(void *arg)
 {
     (void)arg;
@@ -715,6 +735,9 @@ static void *scan_thread(void *arg)
             for (char *t = strtok_r(buf, ":", &sv); t; t = strtok_r(NULL, ":", &sv)) walk(pf, t, 0);
 #endif
         }
+#ifdef QLIM_UBUNTU_TOUCH
+        walk_click_packages(pf);
+#endif
     }
     atomic_store(&g_total, g_ncand);
     g_res = calloc((size_t)g_ncand + 1, sizeof(Res));

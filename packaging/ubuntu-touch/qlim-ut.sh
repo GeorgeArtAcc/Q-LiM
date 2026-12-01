@@ -5,13 +5,16 @@
 #   2. draws through Wayland (Lomiri)
 #   3. sends ALSA sound to PulseAudio (the tablet's sound system), with the ALSA plugin from this package
 #   4. starts the small "Open with Q-LiM" helper (qlim-open.qml), which hands files from the Files app to Q-LiM
-#   5. starts Q-LiM; its messages go to ~/.cache/qlim.georgeartacc/qlim-log.txt (the app's own folder)
+#   5. lets plugin windows (X11) show through Xwayland; plugins come as their own .click packages
+#   6. starts Q-LiM; its messages go to ~/.cache/qlim.georgeartacc/qlim-log.txt (the app's own folder)
 # Only shell built-ins are used here (printf, cd, kill): a confined app may not run programs like cat or mkdir.
 case "$0" in */*) APP="${0%/*}" ;; *) APP="$PWD" ;; esac
 C="$HOME/.cache/qlim.georgeartacc"
 export LD_LIBRARY_PATH="$APP/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export QLIM_FONT="$APP/assets/DejaVuSans.ttf"
+# plugin windows are X11: Ubuntu Touch shows them through Xwayland (display :0). Q-LiM itself stays on Wayland.
+export DISPLAY="${DISPLAY:-:0}"
 
 # ALSA's own setup files: the copy in this package (a confined app may not read /usr/share/alsa)
 export ALSA_CONFIG_DIR="$APP/share/alsa"
