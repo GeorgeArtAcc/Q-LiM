@@ -27,8 +27,8 @@ The same Q-LiM on a tablet with Ubuntu Touch: the whole clip grid, the mixer, th
 |---|---|
 | [![Q-LiM on Ubuntu Touch](docs/screenshots/ubuntu-touch.png)](docs/screenshots/ubuntu-touch.png) | [![A plugin window on Ubuntu Touch](docs/screenshots/ubuntu-touch-plugin.png)](docs/screenshots/ubuntu-touch-plugin.png) |
 | Full screen on a Lenovo Tab M10 HD: clips playing and the waveform of the selected one | A plugin with its own window (Dragonfly Plate Reverb) on a channel |
-| [![Q-LiM in a window on Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | |
-| In a window, in Ubuntu Touch's desktop mode | |
+| [![Q-LiM in a window on Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | [![The tablet with Ubuntu Touch](docs/screenshots/ubuntu-touch-tablet.png)](docs/screenshots/ubuntu-touch-tablet.png) |
+| In a window, in Ubuntu Touch's desktop mode | The tablet: Lenovo Tab M10 HD (2nd Gen) with Ubuntu Touch |
 
 *[Прочети на български](README.bg.md)* · **[User Manual](docs/MANUAL.md)**
 

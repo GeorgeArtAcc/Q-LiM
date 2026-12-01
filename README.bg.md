@@ -27,8 +27,8 @@
 |---|---|
 | [![Q-LiM на Ubuntu Touch](docs/screenshots/ubuntu-touch.png)](docs/screenshots/ubuntu-touch.png) | [![Прозорец на плъгин на Ubuntu Touch](docs/screenshots/ubuntu-touch-plugin.png)](docs/screenshots/ubuntu-touch-plugin.png) |
 | На цял екран на Lenovo Tab M10 HD: свирещи клипове и вълната на избрания | Плъгин със собствен прозорец (Dragonfly Plate Reverb) на канал |
-| [![Q-LiM в прозорец на Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | |
-| В прозорец, в настолния режим на Ubuntu Touch | |
+| [![Q-LiM в прозорец на Ubuntu Touch](docs/screenshots/ubuntu-touch-window.png)](docs/screenshots/ubuntu-touch-window.png) | [![Таблетът с Ubuntu Touch](docs/screenshots/ubuntu-touch-tablet.png)](docs/screenshots/ubuntu-touch-tablet.png) |
+| В прозорец, в настолния режим на Ubuntu Touch | Таблетът: Lenovo Tab M10 HD (2nd Gen) с Ubuntu Touch |
 
 *[Read in English](README.md)* · **[Ръководство](docs/MANUAL.bg.md)**
 
