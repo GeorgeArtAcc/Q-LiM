@@ -11,7 +11,7 @@ on:
         description: 'What to build'
         type: choice
         default: all
-        options: [all, ubuntu-touch, android, linux-arm, macos]
+        options: [all, ubuntu-touch, ubuntu-touch-plugins, android, linux-arm, macos]
 
 permissions:
   contents: read
@@ -189,5 +189,34 @@ jobs:
           name: qlim-ubuntu-touch-arm64
           path: |
             build-click/*.click
+            logs/
+          if-no-files-found: warn
+
+  ubuntu-touch-plugins:
+    if: inputs.what == 'all' || inputs.what == 'ubuntu-touch-plugins'
+    name: Ubuntu Touch plugins (.click each, 64-bit ARM)
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:24.04
+    timeout-minutes: 60
+    steps:
+      - name: Libraries
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential pkg-config libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libgl-dev libcairo2-dev patchelf click file
+      - uses: actions/checkout@v5
+      - name: Build the plugin packages
+        shell: bash
+        run: |
+          mkdir -p logs
+          for p in dragonfly; do
+            sh packaging/ubuntu-touch/build-plugin-click.sh $p 2>&1 | tee logs/build-$p.txt || echo "$p failed"
+          done
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: qlim-ubuntu-touch-plugins-arm64
+          path: |
+            build-plugins/*/*.click
             logs/
           if-no-files-found: warn
