@@ -203,13 +203,14 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential pkg-config libx11-dev libxext-dev \
-            libxrandr-dev libxcursor-dev libgl-dev libcairo2-dev libsndfile1-dev libfreetype-dev php-cli patchelf click file
+            libxrandr-dev libxcursor-dev libgl-dev libcairo2-dev libsndfile1-dev libfreetype-dev php-cli patchelf click file \
+            clang cmake ninja-build libasound2-dev libxcomposite-dev libxinerama-dev libxrender-dev libfontconfig1-dev libxi-dev
       - uses: actions/checkout@v5
       - name: Build the plugin packages
         shell: bash
         run: |
           mkdir -p logs
-          for p in dragonfly lsp; do
+          for p in dragonfly lsp zlequalizer; do
             sh packaging/ubuntu-touch/build-plugin-click.sh $p 2>&1 | tee logs/build-$p.txt || echo "$p failed"
           done
       - uses: actions/upload-artifact@v5
