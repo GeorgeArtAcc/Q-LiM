@@ -36,6 +36,7 @@ struct PlugWin {
     void (*ext_raise)(void *ud);    /* 2.0.0: external window - shown by the plugin, not by us */
     void  *ext_ud;
     char   title[200];
+    int    ow, oh;                  /* 2.3: the size the window really got (a tablet makes it full screen) */
 };
 
 static Display *g_dpy;
@@ -98,7 +99,11 @@ PlugWin *plugwin_create(const char *title, int w, int h)
     XSetWindowAttributes at;
     memset(&at, 0, sizeof at);
     at.background_pixel = BlackPixel(g_dpy, scr);
+#ifdef QLIM_UBUNTU_TOUCH
+    at.event_mask = StructureNotifyMask | SubstructureNotifyMask;   /* + the plugin's own window inside (centring) */
+#else
     at.event_mask = StructureNotifyMask;
+#endif
     p->win = XCreateWindow(g_dpy, RootWindow(g_dpy, scr), 0, 0, (unsigned)w, (unsigned)h, 0,
                            CopyFromParent, InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &at);
     XStoreName(g_dpy, p->win, title);
@@ -168,6 +173,26 @@ void plugwin_destroy(PlugWin *w)
     free(w);
 }
 
+/* 2.3: when the window is bigger than the plugin's interface (on a tablet every window is full screen), the interface
+ * is moved to the middle - its own size and shape stay as they are */
+#ifdef QLIM_UBUNTU_TOUCH
+static void center_child(PlugWin *p)
+{
+    if (p->ow <= 0 || p->oh <= 0) return;
+    Window root, parent, *kids = NULL;
+    unsigned nk = 0;
+    if (!XQueryTree(g_dpy, p->win, &root, &parent, &kids, &nk) || nk == 0) { if (kids) XFree(kids); return; }
+    Window r; int x, y; unsigned cw, chh, b, d;
+    if (XGetGeometry(g_dpy, kids[0], &r, &x, &y, &cw, &chh, &b, &d)) {
+        int nx = ((int)p->ow - (int)cw) / 2, ny = ((int)p->oh - (int)chh) / 2;
+        if (nx < 0) nx = 0;
+        if (ny < 0) ny = 0;
+        if (nx != x || ny != y) { XMoveWindow(g_dpy, kids[0], nx, ny); XFlush(g_dpy); }
+    }
+    XFree(kids);
+}
+#endif
+
 /* ---- run loop ---- */
 typedef struct { int fd; PlugFdCb cb; void *ud; bool dead; } FdEnt;
 typedef struct { unsigned id, period; double next; PlugTimerCb cb; void *ud; bool dead; } TmEnt;
@@ -226,6 +251,14 @@ void plugwin_poll(void)
             for (int i = 0; i < g_nwin; ++i) {
                 PlugWin *p = g_wins[i];
                 if (ev.xany.window != p->win) continue;
+#ifdef QLIM_UBUNTU_TOUCH
+                if (ev.type == ConfigureNotify && ev.xconfigure.window == p->win) {
+                    p->ow = ev.xconfigure.width; p->oh = ev.xconfigure.height;
+                    center_child(p);
+                } else if (ev.type == ConfigureNotify || ev.type == MapNotify || ev.type == CreateNotify) {
+                    center_child(p);                       /* the plugin's interface appeared or changed size */
+                }
+#endif
                 if (ev.type == ClientMessage && ev.xclient.message_type == a_protocols &&
                     (Atom)ev.xclient.data.l[0] == a_delete) p->close_req = true;
             }

@@ -14,6 +14,7 @@ case "$ID" in
         TITLE="Dragonfly Reverb for Q-LiM"
         DESC="Dragonfly Reverb plugins (Hall, Room, Plate, Early Reflections) by Michael Willis, for Q-LiM"
         URL=https://github.com/michaelwillis/dragonfly-reverb
+        PVER=3.2.10                     # the plugin's own version (the clone has no tags)
         LIC="LICENSE"
         BUILD='make -k -j'"$J"' HAVE_JACK=false || true'   # -k: a part that does not build (e.g. LV2) never stops CLAP/VST3
         ;;
@@ -23,9 +24,7 @@ NAME="qlim-$ID.georgeartacc"
 S=/tmp/plugin-src-$ID
 rm -rf "$S"
 git clone --depth 1 --recursive --shallow-submodules "$URL" "$S"
-TAG=$(git -C "$S" describe --tags --always 2>/dev/null | sed 's/^[^0-9]*//; s/[^0-9.].*//')
-[ -n "$TAG" ] || TAG=1.0
-VER="$TAG"
+VER="$PVER"
 [ -n "$GITHUB_RUN_NUMBER" ] && VER="$VER.$GITHUB_RUN_NUMBER"
 (cd "$S" && sh -c "$BUILD")
 

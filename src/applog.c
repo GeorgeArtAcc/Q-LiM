@@ -80,6 +80,8 @@ static int classify_raw(const char *s)
     if (strncmp(s, "ALSA lib", 8) == 0) return APPLOG_INFO;          /* startup noise, harmless */
     /* 2.3 Ubuntu Touch: the phone's graphics layer looks for libraries this tablet does not have - harmless */
     if (strncmp(s, "dlopen failed: library", 22) == 0) return APPLOG_INFO;
+    /* 2.3: Mesa in a plugin window under Xwayland tries DRI3 first and quietly uses another way - harmless */
+    if (strncmp(s, "glx: failed to create dri3 screen", 33) == 0) return APPLOG_INFO;
     /* 1.3.13: the mp3 reader (mpg123) complains about empty tag fields (e.g. an empty "comment") - the sound is fine */
     if (strstr(s, "libmpg123/id3.c") || (strstr(s, "mpg123") && has_ci(s, "id3"))) return APPLOG_INFO;
     if (has_ci(s, "warning") || has_ci(s, "ran dry") || has_ci(s, "xrun") || has_ci(s, "dropout") ||
